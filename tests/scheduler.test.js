@@ -321,17 +321,21 @@ test('cancelling a queued job rejects it, reports state queued, and stops its qu
 
 test('cancelling a running job aborts it and records it as cancelled', async () => {
   const scheduler = makeScheduler();
+  const events = [];
   const running = scheduler.enqueue({
     requestId: 'running',
     mfeId: 'doc-qa',
     priority: 'normal',
     execute: ({ signal }) => abortableJob(signal),
+    onStatus: (event) => events.push(event),
   });
 
   await waitFor(() => scheduler.active.has('running'));
   assert.deepEqual(scheduler.cancel('running'), { cancelled: true, state: 'active' });
 
-  await assert.rejects(running.promise);
+  // The same error and event as a queued cancel, not the AbortError from the job.
+  await assert.rejects(running.promise, (err) => err.name === 'SchedulerError' && err.code === 'request_cancelled');
+  assert.equal(events.filter((event) => event.state === 'cancelled').length, 1);
   assert.equal(scheduler.getQueueStatus('running').state, 'cancelled');
   assert.equal(scheduler.active.size, 0);
 });

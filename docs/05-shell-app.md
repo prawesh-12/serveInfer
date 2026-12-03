@@ -71,10 +71,10 @@ Failures, each with the status the shell picks in
 | 400 | `prompt_required` | empty or non-string prompt |
 | 408 | `queue_timeout` | waited past `EDGE_QUEUE_TIMEOUT_MS`, body carries `retryable: true` |
 | 429 | `scheduler_overloaded` | the queue was already at `EDGE_MAX_QUEUE` |
-| 499 | `request_cancelled` | cancelled while queued |
+| 499 | `request_cancelled` | cancelled while queued or while running |
 | 503 | `worker_crashed` | the worker died, body carries `retryAfterSeconds` |
 | 504 | `exec_timeout` | ran past `EDGE_EXEC_TIMEOUT_MS`, body carries `ranMs` and `retryable` |
-| 502 | whatever the api-server said, else `infer_failed` | anything else |
+| 502 / 503 | whatever the api-server said, else `infer_failed` | anything else, with `retryAfterSeconds` when the api-server sent one |
 
 ### GET /api/stream
 

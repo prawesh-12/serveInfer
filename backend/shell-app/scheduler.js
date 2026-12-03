@@ -327,12 +327,15 @@ class Scheduler {
         }
         const cancelled = job.abortController.signal.aborted;
         if (cancelled) {
+          // Reject with the scheduler's own error, not the AbortError from the
+          // upstream fetch, so a cancelled running job looks like a cancelled
+          // queued one: 499 on /api/infer and a `cancelled` event on the stream.
+          this._notify(job, 'cancelled', { reason: 'user_cancelled' });
           job.reject(
-            err instanceof Error
-              ? err
-              : new SchedulerError('request_cancelled', 'request_cancelled', {
-                requestId: job.requestId,
-              })
+            new SchedulerError('request_cancelled', 'request_cancelled', {
+              requestId: job.requestId,
+              state: 'active',
+            })
           );
           this._recordDone(job.requestId, {
             requestId: job.requestId,
