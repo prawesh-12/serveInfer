@@ -3,7 +3,11 @@
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 load_env() {
-  local file
+  local file caller_env
+  # A variable set on the command line wins over the files, so
+  # `EDGE_WORKER_COUNT=1 make backend` means what it says. Without this the
+  # .env line `EDGE_SIMULATE_DEVICE_FAULT=` silently erased the override.
+  caller_env="$(export -p | grep '^declare -x EDGE_' | sed 's/^declare -x /declare -gx /' || true)"
   for file in "$ROOT/.env.example" "$ROOT/.env"; do
     if [[ -f "$file" ]]; then
       set -a
@@ -12,6 +16,7 @@ load_env() {
       set +a
     fi
   done
+  eval "$caller_env"
 
   # Defaulted rather than required, so an .env written before it existed still boots.
   EDGE_LOG_DIR="${EDGE_LOG_DIR:-$ROOT/logs}"
