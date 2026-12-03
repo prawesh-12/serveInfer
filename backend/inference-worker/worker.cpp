@@ -371,26 +371,29 @@ bool Worker::onTierChanged(const std::string& previous, const std::string& next)
   return true;
 }
 
-std::string Worker::generateWithFallback(const std::string& prompt) {
+RouteResult Worker::generateWithFallback(const std::string& prompt) {
   std::lock_guard<std::mutex> guard(engineMutex_);
-  const RouteResult routed = router_->route(prompt, nullptr);
+  RouteResult routed = router_->route(prompt, nullptr);
   activeDevice_ = router_->active();
   cudaAvailable_.store(activeDevice_ == "cuda");
-  if (routed.ok()) {
-    return routed.text;
-  }
-  return routed.text.empty() ? "[error: " + routed.detail + "]" : routed.text;
+  return routed;
 }
 
-void Worker::streamWithFallback(const std::string& prompt,
-                                const std::function<void(const std::string&)>& onToken,
-                                std::string& merged) {
+RouteResult Worker::streamWithFallback(const std::string& prompt,
+                                       const std::function<void(const std::string&)>& onToken) {
   std::lock_guard<std::mutex> guard(engineMutex_);
-  const RouteResult routed = router_->route(prompt, onToken);
+  RouteResult routed = router_->route(prompt, onToken);
   activeDevice_ = router_->active();
   cudaAvailable_.store(activeDevice_ == "cuda");
-  // Nothing synthetic is injected: a fabricated error token would read as model output.
-  merged = routed.text;
+  return routed;
+}
+
+// A fault no tier could absorb is an error, not an answer. Sending it as a result frame made
+// the api-server return 200 with "[error: ...]" as the model's text.
+std::string Worker::faultFrame(const std::string& requestId, const RouteResult& routed) const {
+  return "{\"type\":\"error\",\"requestId\":\"" + jsonEscape(requestId) +
+         "\",\"error\":\"device_fault_unrecovered: " + jsonEscape(routed.detail) + "\"" +
+         deviceResultFields() + "}\n";
 }
 
 // degraded means "we fell back", not "activeDevice_ happens to be cpu".
@@ -504,17 +507,20 @@ void Worker::handleClient(int clientFd) {
   }
 
   if (!job.stream) {
-    const std::string text = generateWithFallback(job.prompt);
+    const RouteResult routed = generateWithFallback(job.prompt);
+    if (!routed.ok()) {
+      sendAll(clientFd, faultFrame(job.requestId, routed));
+      return;
+    }
     const std::string resultJson =
         "{\"type\":\"result\",\"requestId\":\"" + jsonEscape(job.requestId) + "\",\"text\":\"" +
-        jsonEscape(text) + "\"" + deviceResultFields() + "}\n";
+        jsonEscape(routed.text) + "\"" + deviceResultFields() + "}\n";
     sendAll(clientFd, resultJson);
     return;
   }
 
   bool writeOk = true;
-  std::string merged;
-  streamWithFallback(job.prompt, [&](const std::string& token) {
+  const RouteResult routed = streamWithFallback(job.prompt, [&](const std::string& token) {
     if (!writeOk) {
       return;
     }
@@ -522,14 +528,18 @@ void Worker::handleClient(int clientFd) {
         "{\"type\":\"token\",\"requestId\":\"" + jsonEscape(job.requestId) + "\",\"token\":\"" +
         jsonEscape(token) + "\"}\n";
     writeOk = sendAll(clientFd, tokenJson);
-  }, merged);
+  });
   if (!writeOk) {
+    return;
+  }
+  if (!routed.ok()) {
+    sendAll(clientFd, faultFrame(job.requestId, routed));
     return;
   }
 
   const std::string doneJson =
       "{\"type\":\"result\",\"requestId\":\"" + jsonEscape(job.requestId) + "\",\"text\":\"" +
-      jsonEscape(merged) + "\"" + deviceResultFields() + "}\n";
+      jsonEscape(routed.text) + "\"" + deviceResultFields() + "}\n";
   sendAll(clientFd, doneJson);
 }
 

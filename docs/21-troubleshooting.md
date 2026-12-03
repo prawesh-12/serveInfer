@@ -322,10 +322,12 @@ before the scheduler gets to time the request out. See [device fallback](13-devi
 
 ## Empty or weak output
 
-The worker returns the literal string `[error: empty model output]`
-([inferEngine.cpp:278](../backend/inference-worker/inferEngine.cpp#L278)) and records a
-`kRuntimeError` fault at the same time, which will quarantine the active tier if it keeps
-happening. Its siblings are `[error: prompt tokenize failed]` and `[error: prompt eval failed]`.
+The engine records a `kRuntimeError` fault with detail `empty model output`
+([inferEngine.cpp:278](../backend/inference-worker/inferEngine.cpp#L278)). The ladder falls to the
+next tier. If none is left, the client gets a 502 whose message is
+`device_fault_unrecovered: empty model output`.
+The same happens for `prompt eval failed`. A failed tokenize raises no fault, so its text,
+`[error: prompt tokenize failed]`, still comes back as the answer.
 
 Things to check:
 

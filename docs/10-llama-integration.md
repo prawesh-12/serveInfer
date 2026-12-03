@@ -452,14 +452,14 @@ is exercisable in a stub build too.
 | `invalid magic characters` from llama | the GGUF bytes were not there | a model-cache handshake problem, see [11](11-model-cache.md) |
 | Context creation fails | model freed, `[infer-engine] failed to create llama context` | worker exits 1 |
 | Tokenize returns nothing | answer text is `[error: prompt tokenize failed]` | that string, no fault raised |
-| Prompt decode returns non-zero | fault `kRuntimeError`, detail `llama_decode rc=<n>` | fallback down the ladder, or the error text if no tier is left |
+| Prompt decode returns non-zero | fault `kRuntimeError`, detail `llama_decode rc=<n>` | fallback down the ladder, or a 502 whose message is `device_fault_unrecovered: <detail>` if no tier is left |
 | Context full mid-generation | `llama_decode` returns 1, the loop breaks | a truncated answer, no error |
-| Model output is empty | fault `kRuntimeError`, detail `empty model output` | `[error: empty model output]` |
+| Model output is empty | fault `kRuntimeError`, detail `empty model output` | fallback down the ladder, or a 502 whose message is `device_fault_unrecovered: empty model output` if no tier is left |
 | Host OOM during load | killed by the OOM killer | worker crash, see [crash recovery](14-crash-recovery.md) |
 
-Nothing here throws. Problems are reported as a fault plus a bracketed error string, because the
-layer above needs both: the fault drives the ladder, and the string keeps the result frame from
-contradicting tokens the client already received.
+Nothing here throws. Problems are reported as a fault plus a bracketed error string. The fault
+drives the ladder. If no tier can absorb it, the worker sends an `error` frame in place of the
+result, so the client gets a 502 and never sees the bracketed string as an answer.
 
 ## Design decisions
 

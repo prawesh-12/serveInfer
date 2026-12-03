@@ -244,7 +244,7 @@ so the worker tells the two apart by ladder position
 | Situation | Result |
 |---|---|
 | No tier in the ladder probes available | `select()` fails, worker logs `no usable device in ladder` and refuses to start |
-| The active tier faults and nothing is below it | the active tier is kept, the fault is returned with any partial text |
+| The active tier faults and nothing is below it | the active tier is kept, and the worker sends an `error` frame, not a result. The client gets 502 `worker_unavailable` with message `device_fault_unrecovered: <detail>`, never the error text as an answer |
 | The next tier's engine will not load | the fallback hook returns false, routing stops, partial text is preserved |
 | A recovered tier will not come up | it is faulted again immediately and the request is still served by the tier below |
 | Every tier has faulted | routing stops after `tierCount() + 1` attempts with `ladder did not settle on a usable tier` |

@@ -482,7 +482,7 @@ flowchart TD
   D -- no --> F["quarantine the tier"]
   E --> G{next tier probes ok?}
   F --> G
-  G -- no --> L[no tier left: return the fault]
+  G -- no --> L["no tier left: 502,<br/>message device_fault_unrecovered"]
   G -- yes --> H{moving to cpu from<br/>a live GPU context?}
   H -- no --> J[reload in this process]
   H -- yes --> K["answer this request on cpu,<br/>then exit 70 for a clean respawn"]

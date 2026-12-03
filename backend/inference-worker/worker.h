@@ -60,11 +60,11 @@ class Worker {
   bool attachSharedMemory();
   bool selectDevice();
   bool onTierChanged(const std::string& previous, const std::string& next);
-  std::string generateWithFallback(const std::string& prompt);
-  void streamWithFallback(const std::string& prompt,
-                          const std::function<void(const std::string&)>& onToken,
-                          std::string& merged);
+  RouteResult generateWithFallback(const std::string& prompt);
+  RouteResult streamWithFallback(const std::string& prompt,
+                                 const std::function<void(const std::string&)>& onToken);
   std::string deviceResultFields() const;
+  std::string faultFrame(const std::string& requestId, const RouteResult& routed) const;
   bool setupSocketServer();
   bool parseJob(const std::string& raw, InferenceJob& out, std::string& error) const;
   void handleClient(int clientFd);
