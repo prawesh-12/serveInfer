@@ -197,11 +197,12 @@ returns false, and the ordinary crash path takes over from step 5 of the crash s
 ## Telling the api-server
 
 [notifyApiServer](../backend/supervisor/supervisor.cpp#L790) opens a fresh connection to
-`$EDGE_API_NOTIFY_SOCK`, writes one line, and closes. Two message types:
+`$EDGE_API_NOTIFY_SOCK`, writes one line, and closes. Three message types:
 
 ```json
 {"type":"worker_crashed","workerId":0,"requestId":""}
 {"type":"worker_restarted","workerId":0,"requestId":""}
+{"type":"worker_ready","workerId":0,"requestId":""}
 ```
 
 `requestId` is always empty. The supervisor does not know what the worker was working on.
@@ -209,7 +210,9 @@ returns false, and the ordinary crash path takes over from step 5 of the crash s
 `worker_crashed` is what makes an in-flight request fail with 503 plus a `Retry-After` header
 instead of hanging until the execution timeout. `worker_restarted` matters just as much: without
 it the api-server's pool gives up probing after `EDGE_WORKER_RECOVERY_ATTEMPTS` and never takes the
-worker back. Both are handled in [07-api-server.md](07-api-server.md), and the frame layouts are in
+worker back. `worker_ready` goes out on the replacement's first heartbeat, which it sends only once
+its socket is listening, so the pool takes it back at once rather than on its next probe. All
+three are handled in [07-api-server.md](07-api-server.md), and the frame layouts are in
 [16-ipc-protocols.md](16-ipc-protocols.md). A failed notify is logged and ignored, and the restart
 still happens.
 
@@ -250,8 +253,10 @@ sequenceDiagram
   API-->>C: 503 worker_crashed with Retry-After
   S->>W: startWorker 0, same assignment
   S->>API: worker_restarted workerId 0
-  W->>W: attach shm, load model, start heartbeat
-  API->>API: pool entry probes and goes ready
+  W->>W: attach shm, load model, listen, start heartbeat
+  W->>S: first heartbeat
+  S->>API: worker_ready workerId 0
+  API->>API: pool entry goes ready
   C->>API: POST infer requestId r1 again
   W-->>API: result
   API-->>C: 200

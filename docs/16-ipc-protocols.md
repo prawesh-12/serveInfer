@@ -143,10 +143,14 @@ sequenceDiagram
 the single request that died rather than making the pool fail every request on that worker, and
 `_markWorkerCrashed` already handles both cases.
 
-A third type, `worker_ready`, is understood by the api-server
-([ipc.js:96](../backend/api-server/ipc.js#L96)) and produced by nothing in this repo. It is the
-only way an entry that burned its recovery-probe budget gets back into the pool, so today such
-an entry stays out until the api-server restarts.
+```json
+{"type":"worker_ready","workerId":2,"requestId":""}
+```
+
+The supervisor sends `worker_ready` on the first heartbeat after it spawns a worker. The worker
+starts its heartbeat only once its socket is listening, so the api-server can put the entry
+straight back to `ready` without waiting for a probe. It is also how an entry that burned its
+recovery-probe budget gets back into the pool.
 
 What the api-server does with each of these is [07-api-server.md](07-api-server.md). What makes
 the supervisor send them is [14-crash-recovery.md](14-crash-recovery.md).

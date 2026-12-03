@@ -21,6 +21,7 @@ class WorkerPool {
     this.recoveryMs = Number(options.recoveryMs ?? 2000);
     this.recoveryAttempts = Number(options.recoveryAttempts ?? 10);
     this.startupGraceMs = Number(options.startupGraceMs ?? 15000);
+    this.crashNoticeGraceMs = Number(options.crashNoticeGraceMs ?? 500);
     if (!Number.isInteger(this.workerCount) || this.workerCount <= 0) {
       throw new Error('WorkerPool requires a positive workerCount');
     }
@@ -174,7 +175,9 @@ class WorkerPool {
       fail: failInFlight,
     });
 
+    let connected = false;
     client.on('connect', () => {
+      connected = true;
       clearTimeout(connectTimer);
       const payload = {
         type: 'infer',
@@ -243,16 +246,20 @@ class WorkerPool {
     });
 
     client.on('error', (err) => {
-      failInFlight(
-        new WorkerPoolError(err.message || 'worker socket error', 'worker_socket_error', 502, {
-          workerId: worker.workerId,
-        })
-      );
+      const lost = new WorkerPoolError(err.message || 'worker socket error', 'worker_socket_error', 502, {
+        workerId: worker.workerId,
+      });
+      if (connected) {
+        this._failAfterCrashNotice(failInFlight, lost);
+      } else {
+        failInFlight(lost);
+      }
     });
 
     client.on('close', () => {
       if (!done) {
-        failInFlight(
+        this._failAfterCrashNotice(
+          failInFlight,
           new WorkerPoolError('worker closed before result', 'worker_closed', 502, {
             workerId: worker.workerId,
           })
@@ -359,6 +366,15 @@ class WorkerPool {
 
   // _refreshWorkerReadiness trusts fs.existsSync, which a stale socket file
   // satisfies. The first failed request is the proof that it lied.
+  // kill -9 closes a worker's socket at once, but the supervisor's worker_crashed notice lands a
+  // poll later (about 50ms, longer under load). Failing on the close straight away gave the
+  // client a bare 502 in place of the documented 503 worker_crashed with Retry-After. Waiting a
+  // moment lets the notice fail the request with the right code. If none comes, the original
+  // transport error stands.
+  _failAfterCrashNotice(fail, err) {
+    setTimeout(() => fail(err), this.crashNoticeGraceMs);
+  }
+
   _quarantineAfterTransportFailure(workerId) {
     const worker = this.workers.get(workerId);
     if (!worker || worker.status === 'crashed') {
@@ -469,7 +485,9 @@ class WorkerPool {
         fail: failInFlight,
       });
 
+      let connected = false;
       client.on('connect', () => {
+        connected = true;
         clearTimeout(connectTimer);
         const payload = {
           type: 'infer',
@@ -537,16 +555,20 @@ class WorkerPool {
       });
 
       client.on('error', (err) => {
-        finalizeError(
-          new WorkerPoolError(err.message || 'worker socket error', 'worker_socket_error', 502, {
-            workerId: worker.workerId,
-          })
-        );
+        const lost = new WorkerPoolError(err.message || 'worker socket error', 'worker_socket_error', 502, {
+          workerId: worker.workerId,
+        });
+        if (connected) {
+          this._failAfterCrashNotice(finalizeError, lost);
+        } else {
+          finalizeError(lost);
+        }
       });
 
       client.on('close', () => {
         if (!done) {
-          finalizeError(
+          this._failAfterCrashNotice(
+            finalizeError,
             new WorkerPoolError('worker closed before result', 'worker_closed', 502, {
               workerId: worker.workerId,
             })

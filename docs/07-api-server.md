@@ -242,16 +242,25 @@ sequenceDiagram
     P->>P: schedule a recovery probe on entry 2
     SUP->>API: worker_restarted line once the respawn is up
     P->>P: entry 2 stays crashed, fresh probe budget
+    SUP->>API: worker_ready on the respawn's first heartbeat
+    P->>P: entry 2 back to ready
 ```
+
+A `kill -9` closes the worker's socket before the supervisor notices the death, so the request
+sees the close first. The pool waits `crashNoticeGraceMs` (500 ms) before failing it as
+`worker_closed`. The crash notice normally lands inside that wait and fails it as
+`worker_crashed` instead
+([ipc.js `_failAfterCrashNotice`](../backend/api-server/ipc.js)).
 
 - `worker_crashed` fails every in-flight request pinned to that worker, or only the one the
   notice named if it named one.
 - `worker_restarted` does **not** trust the claim. The replacement process exists but its
   socket may not, so the entry is put back to `crashed` with a fresh attempt budget and probed
   like any other. A `busy` entry is left alone.
-- `worker_ready` sets the entry straight to `ready`. Nothing in this repo currently sends that
-  message, so today it is reachable only from tests. It is the documented escape hatch for an
-  entry that exhausted its probe budget.
+- `worker_ready` sets the entry straight to `ready`. The supervisor sends it on the first
+  heartbeat after a spawn. A worker starts its heartbeat only once its socket is listening, so
+  the notice is a real readiness signal, and it also brings back an entry that burned its
+  probe budget.
 
 What the supervisor does on its side of that same event (restart, circuit breaker, crash log)
 is in [14-crash-recovery.md](14-crash-recovery.md).
@@ -331,7 +340,4 @@ this process then refuses with a 503.
 
 - Feed the resolved worker count to the shell, so `EDGE_MAX_SLOTS` can be capped against real
   capacity instead of the configured ceiling.
-- Have the supervisor send `worker_ready` when a replacement worker binds its socket. The
-  api-server already handles it, and it would remove the case where an entry that burned its
-  probe budget stays out of the pool forever.
 - Pick a worker by device when the request asks for one, rather than first-ready.

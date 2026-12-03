@@ -160,6 +160,48 @@ test('a worker crash fails its in-flight requests with worker_crashed, status 50
   }
 });
 
+// A worker that accepts the request, then dies without answering, like kill -9 mid-decode.
+function listenThenDrop(socketPath) {
+  return new Promise((resolve) => {
+    const server = net.createServer((conn) => conn.once('data', () => conn.destroy()));
+    servers.push(server);
+    server.listen(socketPath, () => resolve(server));
+  });
+}
+
+for (const stream of [false, true]) {
+  const kind = stream ? 'streamed' : 'buffered';
+
+  test(`a ${kind} request whose worker is killed gets 503 worker_crashed, even though the socket closes first`, async () => {
+    const pool = makePool({ crashNoticeGraceMs: 300 });
+    await listenThenDrop(pool.workers.get(0).socketPath);
+    const run = stream
+      ? pool.runStreamingInference({ prompt: 'x', requestId: `kill-${kind}`, mfeId: 'chat_1' }).promise
+      : pool._runRequest({ worker: pool._acquireWorker(), requestId: `kill-${kind}`, prompt: 'x', mfeId: 'chat_1', stream: false });
+    const error = run.catch((err) => err);
+
+    // The supervisor notices the death one poll after the socket has already closed.
+    await sleep(60);
+    pool.handleSupervisorMessage({ type: 'worker_crashed', workerId: 0 });
+
+    const err = await error;
+    assert.equal(err.code, 'worker_crashed');
+    assert.equal(err.statusCode, 503);
+    assert.equal(err.details.retryAfterSeconds, 2);
+  });
+
+  test(`a ${kind} request whose socket closes with no crash notice still fails as worker_closed`, async () => {
+    const pool = makePool({ crashNoticeGraceMs: 30 });
+    await listenThenDrop(pool.workers.get(0).socketPath);
+    const run = stream
+      ? pool.runStreamingInference({ prompt: 'x', requestId: `drop-${kind}`, mfeId: 'chat_1' }).promise
+      : pool._runRequest({ worker: pool._acquireWorker(), requestId: `drop-${kind}`, prompt: 'x', mfeId: 'chat_1', stream: false });
+    const err = await run.catch((e) => e);
+    assert.equal(err.code, 'worker_closed');
+    assert.equal(err.statusCode, 502);
+  });
+}
+
 test('a healthy worker whose socket exists is handed out by _acquireWorker', async () => {
   const pool = makePool();
   assert.equal(pool.workers.get(0).status, 'starting');
