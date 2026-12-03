@@ -110,6 +110,14 @@ event: error
 data: {"error":"worker_crashed","retryAfterSeconds":2,"requestId":"s1"}
 ```
 
+When no worker is ready (for example while a crashed one respawns), the stream ends the same way
+the buffered route answers, with the code and retry hint a client can act on:
+
+```
+event: error
+data: {"error":"no_ready_workers","retryAfterSeconds":1,"requestId":"s1"}
+```
+
 Closing the connection cancels the run. `req.on('close')` calls the handle's `cancel()`, which
 fails the in-flight entry with code `stream_cancelled`.
 

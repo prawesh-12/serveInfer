@@ -182,6 +182,21 @@ function registerInferRoutes(app, workerPool) {
         return;
       }
 
+      // Same code and retry hint as the buffered route. Reported as worker_unavailable, the
+      // client treated an empty pool as final and stopped retrying.
+      if (err instanceof WorkerPoolError && err.code === 'no_ready_workers') {
+        const retryAfterSeconds = Number(err.details?.retryAfterSeconds ?? 1);
+        if (!res.headersSent) {
+          res.setHeader('Retry-After', String(retryAfterSeconds));
+          res.setHeader('X-Edge-Error', 'no_ready_workers');
+          res.status(503).json({ error: 'no_ready_workers', retryAfterSeconds, requestId });
+        } else {
+          sendSse(res, 'error', { error: 'no_ready_workers', retryAfterSeconds, requestId });
+          res.end();
+        }
+        return;
+      }
+
       if (!res.headersSent) {
         res.status(502).json({
           error: 'worker_unavailable',
