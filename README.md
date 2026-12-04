@@ -18,7 +18,7 @@ and what the runtime does about each:
 | Loading a model costs seconds | A fixed worker pool, model resident, nothing spawned per request |
 | Unbounded concurrency exhausts memory | Global slot cap, a queue, then 429 |
 | One client can take the whole machine | A per-client cap below the global cap |
-| Background work should not beat a typed question, or starve | Three priorities, with aging |
+| Background work should not beat a typed question, or wait forever | Three priorities, and a 30 s queue timeout |
 | An accelerator can fault mid-request | A device ladder with quarantine and a health check before retry |
 | A model crash must not kill the API | Workers are separate processes under a supervisor |
 
@@ -27,10 +27,21 @@ paths and environment variables all use `edge` instead: `edge-supervisor`,
 `edge-inference-worker`, `EDGE_MAX_SLOTS`, `$EDGE_STATE_DIR`. It is one system under two names,
 and nothing is being renamed, so read `edge` as ServeInfer everywhere below.
 
+## Demo
+
+A narrated walkthrough (7:58) of the running stack on one test machine: the architecture, one
+request streaming end to end, scheduling, a worker killed mid-answer, GPU to CPU fallback, and the
+cloud tier switched off and on.
+
+<video src="https://raw.githubusercontent.com/prawesh-12/serveInfer/main/assets/demo/serveinfer-demo.mp4" poster="https://raw.githubusercontent.com/prawesh-12/serveInfer/main/assets/demo/serveinfer-demo-poster.jpg" controls preload="metadata" width="100%"></video>
+
+If the player does not load, [open the video file](assets/demo/serveinfer-demo.mp4) (MP4, 21 MB).
+
 ## Table of Contents
 
 <small>
 
+- [Demo](#demo)
 - [What actually works today](#what-actually-works-today)
 - [Previews](#previews)
 - [Architecture](#architecture)
@@ -77,39 +88,40 @@ changes, because the supervisor branches on "did not exit 0", not on the code.
 
 ## Previews
 
-Running on the dev host: an RTX 2050 with 3.6 GB free VRAM and 10 GB free RAM, which the capacity
-planner turns into 1 CUDA worker and 3 CPU workers.
+Running on the test machine, an ASUS Vivobook 16X (Core i5-12450H, 16 GB RAM, RTX 2050 with 4 GB,
+Ubuntu). With 3.6 GB free VRAM and 10 GB free RAM, the capacity planner turns that into 1 CUDA
+worker and 3 CPU workers.
 
 **Five clients, four slots.** `chat_2` sits at `queued #1 · ~8s` while the other four stream. The
 header reads `4 running · 1 queued · 0 idle`.
 
-![Five clients at capacity, one queued](docs/diagrams/previews/1-clients-at-capacity.png)
+![Five clients at capacity, one queued](assets/screenshots/1-clients-at-capacity.png)
 
 **The same moment on the dashboard.** All four workers `busy`, scheduler `4/4`, queue `0/20`, and
 the capacity plan it was started from: `free 3679MB - reserve 512MB = 3167MB usable / 2048MB per
 worker` gives `1 gpu + 3 cpu worker(s)`.
 
-![Dashboard at capacity](docs/diagrams/previews/2-dashboard-at-capacity.png)
+![Dashboard at capacity](assets/screenshots/2-dashboard-at-capacity.png)
 
 **A slot frees.** Worker 0 flips to `ready`, active drops to `3/4`, and the queued job is admitted.
 
-![Dashboard with one slot freed](docs/diagrams/previews/3-dashboard-slot-freed.png)
+![Dashboard with one slot freed](assets/screenshots/3-dashboard-slot-freed.png)
 
 **Streaming.** Token counts climb per client, and a finished run reports the tier it ran on:
 `done on cuda`.
 
-![Clients streaming](docs/diagrams/previews/4-clients-streaming.png)
+![Clients streaming](assets/screenshots/4-clients-streaming.png)
 
 **Mixed placement, visible per request.** The lifecycle log on each client ends with
 `device=cpu degraded=false` or `device=cuda degraded=false`, depending on which worker took it.
 `degraded` is false on the CPU runs because those workers started on CPU, so CPU is their baseline.
 
-![Clients done on mixed devices](docs/diagrams/previews/5-clients-mixed-devices.png)
+![Clients done on mixed devices](assets/screenshots/5-clients-mixed-devices.png)
 
 **At rest.** All four workers `ready`, no client holding a slot, and the placement the supervisor
 decided before any request arrived: worker 0 `cuda`, workers 1 to 3 `cpu`.
 
-![Dashboard idle, showing worker placement](docs/diagrams/previews/6-dashboard-idle-placement.png)
+![Dashboard idle, showing worker placement](assets/screenshots/6-dashboard-idle-placement.png)
 
 ---
 
@@ -227,7 +239,7 @@ decides **placement**. The device ladder decides **which tier** executes. The mo
 Detail: [request path](docs/04-request-path.md), [process model](docs/02-process-model.md),
 [device fallback](docs/13-device-fallback.md), [IPC protocols](docs/16-ipc-protocols.md).
 
-[![ServeInfer architecture, full detail](docs/diagrams/architecture.png)](docs/diagrams/architecture.png)
+[![ServeInfer architecture, full detail](assets/diagrams/architecture.png)](assets/diagrams/architecture.png)
 
 Everything between processes is newline-delimited JSON over AF_UNIX. The C++ side has no JSON
 library and parses frames with `std::regex`.
@@ -385,13 +397,13 @@ sequenceDiagram
 
 `queued` fires once, at admission, even at position 1. Nothing pushes updates while a job waits.
 
-[![How a token gets back to the client](docs/diagrams/seq-1-token-stream.png)](docs/diagrams/seq-1-token-stream.png)
+[![How a token gets back to the client](assets/diagrams/seq-1-token-stream.png)](assets/diagrams/seq-1-token-stream.png)
 
 **Cancelling does not stop llama.** It frees the scheduler slot and tears down the socket at once,
 but the worker protocol has no cancel frame, so the decode loop runs to completion into a socket
 nobody reads. Cancellation is accounting, not preemption.
 
-[![Client disconnects mid-inference](docs/diagrams/seq-3-client-disconnect.png)](docs/diagrams/seq-3-client-disconnect.png)
+[![Client disconnects mid-inference](assets/diagrams/seq-3-client-disconnect.png)](assets/diagrams/seq-3-client-disconnect.png)
 
 There is no conversation state between requests. The KV cache is cleared after every generation,
 so multi-turn chat works by sending the whole transcript as the prompt.
@@ -423,9 +435,10 @@ flowchart TB
 ```
 
 `EDGE_MAX_PER_MFE` must be strictly below `EDGE_MAX_SLOTS` or the rule is inert. Priorities are
-`high` 300, `normal` 200, `low` 100, plus one point per `EDGE_AGING_MS` waited, so a `low` job
-draws level with a fresh `normal` after about 25 minutes. Slow on purpose. The cost is that a
-promoted `low` job can start ahead of a fresh `high` one.
+`high` 300, `normal` 200, `low` 100, plus one point per `EDGE_AGING_MS` (15 s) waited. A `low`
+job would need about 25 minutes to draw level with a fresh `normal` one, but the 30 s queue timeout
+removes it long before that. So with the shipped settings aging only orders jobs inside one
+priority, and it is the queue timeout, not aging, that stops a job waiting forever.
 
 The two caps are configured separately and can disagree. The pool sizes itself from the count the
 supervisor actually placed. The scheduler cannot learn that number, so `EDGE_MAX_SLOTS` above the
@@ -526,7 +539,7 @@ sequenceDiagram
   SH-->>C: 200
 ```
 
-[![Worker dies mid-request](docs/diagrams/seq-2-worker-crash.png)](docs/diagrams/seq-2-worker-crash.png)
+[![Worker dies mid-request](assets/diagrams/seq-2-worker-crash.png)](assets/diagrams/seq-2-worker-crash.png)
 
 Detection is polling, not a signal handler: `monitorLoop` reaps, drains heartbeats and checks
 liveness every 50 ms. A restart beats a cold start because the weights are still in `/dev/shm`, so
@@ -637,12 +650,12 @@ Full setup and troubleshooting: [docs/19-build-and-run.md](docs/19-build-and-run
 
 ## Testing
 
-`make test` runs both suites in about three seconds. Measured here: **321 tests, 0 failures**, 91
+`make test` runs both suites in about three seconds. Measured here: **327 tests, 0 failures**, 97
 JavaScript and 230 C++. No test needs the model file, a GPU, a network or a running stack.
 
 | Suite | Count | Covers |
 |---|---|---|
-| `node --test tests/` | 91 | Scheduler, worker pool, request registry, env parser, retry, remote transport |
+| `node --test tests/` | 97 | Scheduler, worker pool, request registry, infer routes, env parser, retry, remote transport |
 | `edge-device-tests` | 28 | Ladder selection and vendor error mapping |
 | `edge-worker-json-tests` | 15 | Frame parsing |
 | `edge-hardware-tests` | 144 | Capacity planning, backend assignment, the NPU and ANE state machines, fault injection |
@@ -682,7 +695,7 @@ written for.
 ## Documentation
 
 [docs/main_docs.md](docs/main_docs.md) is the entry point and opens with four diagrams of the whole
-system. Twenty-four documents sit behind it.
+system. Twenty-three documents sit behind it.
 
 | Area | Start at |
 |---|---|

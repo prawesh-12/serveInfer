@@ -1,6 +1,6 @@
 # Testing
 
-There are 321 tests in two suites: 91 JavaScript and 230 C++. Neither adds a dependency to the
+There are 327 tests in two suites: 97 JavaScript and 230 C++. Neither adds a dependency to the
 project. The JavaScript side uses `node:test`, and the C++ side uses a small assert harness
 checked in at [backend/inference-worker/tests/testHarness.h](../backend/inference-worker/tests/testHarness.h).
 Nothing needs the model file, a GPU, a network, or a running stack.
@@ -15,9 +15,9 @@ make test-cpp    # configure build/tests, compile five binaries, run them
 
 ```mermaid
 flowchart TD
-    T["make test<br/>321 cases, about 2.5s warm"] --> JS
+    T["make test<br/>327 cases, about 2.5s warm"] --> JS
     T --> CPP
-    JS["make test-js<br/>node --test over tests<br/>91 cases in 8 files"] --> J1[workerPool 18]
+    JS["make test-js<br/>node --test over tests<br/>97 cases in 9 files"] --> J1[workerPool 22]
     JS --> J2[workerCountSource 16]
     JS --> J3[scheduler 14]
     JS --> J4[retry 13]
@@ -25,6 +25,7 @@ flowchart TD
     JS --> J6[env 9]
     JS --> J7[buildSource 6]
     JS --> J8[sarvamTransport 6]
+    JS --> J9[inferRoutes 2]
     CPP["make test-cpp<br/>cmake into build/tests<br/>with EDGE_ENABLE_LLAMA=OFF<br/>230 cases in 5 binaries"] --> C1[edge-hardware-tests 144]
     CPP --> C2[edge-remote-recovery-tests 32]
     CPP --> C3[edge-device-tests 28]
@@ -41,12 +42,12 @@ There is no linter config and no CI. The suites are what you have.
 
 ## The JavaScript suite
 
-Eight files in `tests/`, plus a shared helper at [tests/support.js](../tests/support.js) that
+Nine files in `tests/`, plus a shared helper at [tests/support.js](../tests/support.js) that
 provides `deferred()`, `sleep()` and `waitFor()`.
 
 | File | Cases | Covers |
 |---|---|---|
-| [tests/workerPool.test.js](../tests/workerPool.test.js) | 18 | `WorkerPool`: acquire and release, worker states, crash marking from a supervisor notification, recovery probes, the startup grace, frame errors |
+| [tests/workerPool.test.js](../tests/workerPool.test.js) | 22 | `WorkerPool`: acquire and release, worker states, crash marking from a supervisor notification, recovery probes, the startup grace, frame errors |
 | [tests/workerCountSource.test.js](../tests/workerCountSource.test.js) | 16 | `resolveWorkerCount`: reading the effective count out of the model config, and every reason it falls back to `EDGE_WORKER_COUNT` |
 | [tests/scheduler.test.js](../tests/scheduler.test.js) | 14 | Slots, the per-client cap, priority ordering, aging, the queue cap, cancel, and both timeouts |
 | [tests/retry.test.js](../tests/retry.test.js) | 13 | The browser retry helper in `clients/shared/src/lib/retry.js`: which errors are retryable, backoff, the `retryAfterSeconds` hint |
@@ -54,10 +55,11 @@ provides `deferred()`, `sleep()` and `waitFor()`.
 | [tests/env.test.js](../tests/env.test.js) | 9 | The env parser and the precedence of process env over `.env` over `.env.example`, loaded into a `vm` against temp files |
 | [tests/buildSource.test.js](../tests/buildSource.test.js) | 6 | Assertions about `backend/inference-worker/CMakeLists.txt` itself, so the vendored-llama build wiring cannot drift silently |
 | [tests/sarvamTransport.test.js](../tests/sarvamTransport.test.js) | 6 | The remote transport helper, driven as a real child process with a fake response, never over the network |
+| [tests/inferRoutes.test.js](../tests/inferRoutes.test.js) | 2 | The api-server's infer routes against an empty pool: a buffered request gets 503 `no_ready_workers` with a retry hint, and a stream ends with the same error so the client retries |
 
-Only four modules are imported directly: `backend/api-server/ipc`,
-`backend/api-server/requestRegistry`, `backend/api-server/workerCountSource` and
-`backend/shell-app/scheduler`. The others reach their target through the filesystem, a `vm`
+Only five modules are imported directly: `backend/api-server/ipc`,
+`backend/api-server/requestRegistry`, `backend/api-server/routes/infer`,
+`backend/api-server/workerCountSource` and `backend/shell-app/scheduler`. The others reach their target through the filesystem, a `vm`
 context or a spawned child, which is how they avoid needing config loaded.
 
 ## The C++ suite

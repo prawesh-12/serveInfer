@@ -88,7 +88,7 @@ React + Tailwind built with pnpm: `pnpm install` once in `clients/`, then `pnpm 
 
 ### Tests, lint, CI
 
-321 tests, no new dependencies: 91 JavaScript and 230 C++. `node:test` for the JavaScript
+327 tests, no new dependencies: 97 JavaScript and 230 C++. `node:test` for the JavaScript
 in `tests/`, a small assert harness for the C++ in `backend/inference-worker/tests/`. Nothing needs the model file, a GPU
 or a running stack.
 
@@ -368,10 +368,12 @@ required-variable list that also needs updating.
 `build-matrix.md` (why one binary cannot hold CUDA, Metal and Hexagon) and `device-fallback.md`
 (the Qualcomm and Apple paths, and the vendor error tables).
 
-`docs/diagrams/` holds the Eraser sources (`.eraser`) and their rendered PNGs: one architecture
-diagram and three sequence diagrams (token stream, worker crash, client disconnect). The `.eraser`
-files are DSL, and the sequence ones only parse in a Sequence diagram, not the architecture canvas.
-`docs/diagrams/previews/` holds dashboard and client screenshots used in the README.
+Every image and video the README uses lives in `assets/`. `assets/diagrams/` holds the rendered
+PNGs, one architecture diagram and three sequence diagrams (token stream, worker crash, client
+disconnect), next to their Eraser sources (`.eraser`, gitignored). The `.eraser` files are DSL, and
+the sequence ones only parse in a Sequence diagram, not the architecture canvas.
+`assets/screenshots/` holds dashboard and client screenshots. `assets/demo/` holds the narrated demo
+video and its poster frame; the README plays it through its raw.githubusercontent.com URL on `main`.
 
 Keeping these current matters: the README links into them, and stale line numbers there are worse
 than none.
