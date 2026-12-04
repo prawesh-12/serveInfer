@@ -65,7 +65,7 @@ not given the nonce.
 1. **Attach shared memory.** `attachSharedMemory()` opens `$EDGE_SHM_NAME.meta`, checks the
    header, opens and mmaps the segment itself, and then repoints `config_.modelPath` at
    `/dev/shm/<name>` if that path is readable
-   ([worker.cpp:283](../backend/inference-worker/worker.cpp#L283)). llama loads from shared
+   ([worker.cpp:318](../backend/inference-worker/worker.cpp#L318)). llama loads from shared
    memory rather than from disk, which is why N workers do not cost N copies of the weights.
    The header layout and the handshake are [11-model-cache.md](11-model-cache.md).
 2. **Pick a device.** `selectDevice()` builds the ladder, registers the platform adapters and
@@ -167,7 +167,7 @@ flowchart LR
 ```
 
 The extractor for strings is one regex, at
-[worker.cpp:32](../backend/inference-worker/worker.cpp#L32):
+[worker.cpp:33](../backend/inference-worker/worker.cpp#L33):
 
 ```cpp
 const std::regex pattern("\"" + key + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
@@ -180,7 +180,7 @@ frame therefore comes out as the literal five characters `u00e9`. Unicode escape
 decoded.
 
 Booleans get their own regex, at
-[worker.cpp:97](../backend/inference-worker/worker.cpp#L97):
+[worker.cpp:132](../backend/inference-worker/worker.cpp#L132):
 
 ```cpp
 const std::regex pattern("\"" + key + "\"\\s*:\\s*(true|false)");
@@ -240,6 +240,11 @@ The three possible parse errors are `expected type=infer`, `missing requestId` a
 If a token write fails mid-stream the worker stops there and sends nothing further, since the
 peer is gone.
 
+The worker also checks the client socket once per token, without blocking. A `cancel` frame,
+end of file or a hang-up means the api-server gave up on the request: the engine's cancel check
+stops the decode loop, the worker logs `request <id> cancelled by the api-server`, and it
+returns without a result frame. A cancelled generation is not recorded as a device fault.
+
 The `result` line carries the device fields appended by `deviceResultFields()` in both the
 buffered and the streaming case: `device`, `degraded`, and `degradedReason` only when degraded.
 
@@ -247,7 +252,7 @@ buffered and the streaming case: `device`, `degraded`, and `degradedReason` only
 
 The worker hands `job.prompt` to the router untouched. The instruct template is applied inside
 the engine, by `InferEngine::applyPromptTemplate` at
-[inferEngine.cpp:37](../backend/inference-worker/inferEngine.cpp#L37), immediately before
+[inferEngine.cpp:44](../backend/inference-worker/inferEngine.cpp#L44), immediately before
 tokenizing. It substitutes into `EDGE_PROMPT_TEMPLATE`, defaulting to
 `<|user|>\n{prompt}<|end|>\n<|assistant|>\n` for the shipped Phi-3 model, and returns the
 prompt unchanged if the template has no `{prompt}` slot. That belongs to
@@ -312,7 +317,7 @@ file can outlive the process and why the api-server has to probe rather than tru
 | Model fails to load | `[worker] failed to initialize inference engine`, exit 1, no socket file ever appears |
 | No usable tier in the ladder | `[worker] no usable device in ladder`, exit 1 |
 | Frame is not `type: infer` | one `error` line back, worker stays up |
-| Client disappears mid-stream | token writes fail, the stream stops, worker stays up |
+| Client disappears or cancels mid-generation | decoding stops within one token, no result frame, worker stays up |
 | Supervisor socket gone | heartbeats fail silently, one log line per 100 failures |
 | GPU fault with re-exec on | exit 70, supervisor respawns it as a CPU worker |
 

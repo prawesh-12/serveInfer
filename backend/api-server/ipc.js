@@ -13,6 +13,17 @@ class WorkerPoolError extends Error {
   }
 }
 
+// Tells the worker to stop decoding, then half-closes. The worker stops on either signal, so the
+// frame is belt and braces. A plain destroy() would drop the frame before it was written. If the
+// worker never closes its side, the socket is destroyed anyway after a grace period.
+function sendCancel(client, requestId) {
+  if (client.destroyed || client.writableEnded) {
+    return;
+  }
+  client.end(`${JSON.stringify({ type: 'cancel', requestId })}\n`);
+  setTimeout(() => client.destroy(), 5000).unref();
+}
+
 class WorkerPool {
   constructor(options = {}) {
     this.workerCount = Number(options.workerCount);
@@ -21,6 +32,7 @@ class WorkerPool {
     this.recoveryMs = Number(options.recoveryMs ?? 2000);
     this.recoveryAttempts = Number(options.recoveryAttempts ?? 10);
     this.startupGraceMs = Number(options.startupGraceMs ?? 15000);
+    this.crashNoticeGraceMs = Number(options.crashNoticeGraceMs ?? 500);
     if (!Number.isInteger(this.workerCount) || this.workerCount <= 0) {
       throw new Error('WorkerPool requires a positive workerCount');
     }
@@ -105,7 +117,7 @@ class WorkerPool {
     }
   }
 
-  async runInference({ prompt, requestId, mfeId }) {
+  async runInference({ prompt, requestId, mfeId, signal }) {
     const worker = this._acquireWorker();
     return this._runRequest({
       worker,
@@ -113,6 +125,7 @@ class WorkerPool {
       prompt,
       mfeId,
       stream: false,
+      signal,
     });
   }
 
@@ -163,7 +176,7 @@ class WorkerPool {
       if (WorkerPool.isTransportFailure(err?.code)) {
         this._quarantineAfterTransportFailure(worker.workerId);
       }
-      if (!client.destroyed) {
+      if (!client.destroyed && !client.writableEnded) {
         client.destroy();
       }
       rejectPromise(err);
@@ -174,7 +187,9 @@ class WorkerPool {
       fail: failInFlight,
     });
 
+    let connected = false;
     client.on('connect', () => {
+      connected = true;
       clearTimeout(connectTimer);
       const payload = {
         type: 'infer',
@@ -187,6 +202,9 @@ class WorkerPool {
     });
 
     client.on('data', (chunk) => {
+      if (done) {
+        return; // tokens still in flight after a cancel have no reader
+      }
       buffer += chunk.toString('utf8');
       while (true) {
         const index = buffer.indexOf('\n');
@@ -243,16 +261,20 @@ class WorkerPool {
     });
 
     client.on('error', (err) => {
-      failInFlight(
-        new WorkerPoolError(err.message || 'worker socket error', 'worker_socket_error', 502, {
-          workerId: worker.workerId,
-        })
-      );
+      const lost = new WorkerPoolError(err.message || 'worker socket error', 'worker_socket_error', 502, {
+        workerId: worker.workerId,
+      });
+      if (connected) {
+        this._failAfterCrashNotice(failInFlight, lost);
+      } else {
+        failInFlight(lost);
+      }
     });
 
     client.on('close', () => {
       if (!done) {
-        failInFlight(
+        this._failAfterCrashNotice(
+          failInFlight,
           new WorkerPoolError('worker closed before result', 'worker_closed', 502, {
             workerId: worker.workerId,
           })
@@ -262,7 +284,15 @@ class WorkerPool {
 
     return {
       promise: streamPromise,
-      cancel: () => failInFlight(new WorkerPoolError('stream_cancelled', 'stream_cancelled', 499)),
+      cancel: () => {
+        if (done) {
+          return;
+        }
+        if (connected) {
+          sendCancel(client, requestId);
+        }
+        failInFlight(new WorkerPoolError('stream_cancelled', 'stream_cancelled', 499));
+      },
       workerId: worker.workerId,
     };
   }
@@ -359,6 +389,15 @@ class WorkerPool {
 
   // _refreshWorkerReadiness trusts fs.existsSync, which a stale socket file
   // satisfies. The first failed request is the proof that it lied.
+  // kill -9 closes a worker's socket at once, but the supervisor's worker_crashed notice lands a
+  // poll later (about 50ms, longer under load). Failing on the close straight away gave the
+  // client a bare 502 in place of the documented 503 worker_crashed with Retry-After. Waiting a
+  // moment lets the notice fail the request with the right code. If none comes, the original
+  // transport error stands.
+  _failAfterCrashNotice(fail, err) {
+    setTimeout(() => fail(err), this.crashNoticeGraceMs);
+  }
+
   _quarantineAfterTransportFailure(workerId) {
     const worker = this.workers.get(workerId);
     if (!worker || worker.status === 'crashed') {
@@ -420,7 +459,7 @@ class WorkerPool {
     });
   }
 
-  _runRequest({ worker, requestId, prompt, mfeId, stream }) {
+  _runRequest({ worker, requestId, prompt, mfeId, stream, signal }) {
     return new Promise((resolve, reject) => {
       const client = net.createConnection({ path: worker.socketPath });
       const connectTimer = setTimeout(() => {
@@ -450,6 +489,7 @@ class WorkerPool {
           return;
         }
         done = true;
+        signal?.removeEventListener('abort', onAbort);
         cleanup();
         if (WorkerPool.isTransportFailure(err?.code)) {
           this._quarantineAfterTransportFailure(worker.workerId);
@@ -469,8 +509,30 @@ class WorkerPool {
         fail: failInFlight,
       });
 
+      let connected = false;
+      const onAbort = () => {
+        if (done) {
+          return;
+        }
+        if (connected) {
+          sendCancel(client, requestId);
+        } else if (!client.destroyed) {
+          client.destroy();
+        }
+        finalizeError(new WorkerPoolError('request_cancelled', 'request_cancelled', 499, { requestId }));
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+
       client.on('connect', () => {
+        connected = true;
         clearTimeout(connectTimer);
+        if (done) {
+          return;
+        }
         const payload = {
           type: 'infer',
           requestId,
@@ -520,6 +582,7 @@ class WorkerPool {
               return;
             }
             done = true;
+            signal?.removeEventListener('abort', onAbort);
             cleanup();
             if (!client.destroyed) {
               client.end();
@@ -537,16 +600,20 @@ class WorkerPool {
       });
 
       client.on('error', (err) => {
-        finalizeError(
-          new WorkerPoolError(err.message || 'worker socket error', 'worker_socket_error', 502, {
-            workerId: worker.workerId,
-          })
-        );
+        const lost = new WorkerPoolError(err.message || 'worker socket error', 'worker_socket_error', 502, {
+          workerId: worker.workerId,
+        });
+        if (connected) {
+          this._failAfterCrashNotice(finalizeError, lost);
+        } else {
+          finalizeError(lost);
+        }
       });
 
       client.on('close', () => {
         if (!done) {
-          finalizeError(
+          this._failAfterCrashNotice(
+            finalizeError,
             new WorkerPoolError('worker closed before result', 'worker_closed', 502, {
               workerId: worker.workerId,
             })

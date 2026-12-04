@@ -196,7 +196,7 @@ and passes a fresh probe.
 So a worker that fell to `remote` because the CPU tier faulted goes back to `cpu` on the first
 request after the quarantine closes, without a restart. The `cpu` to `remote` fall and the
 `remote` to `cpu` climb both fire the same fallback hook, and the worker tells them apart by ladder
-position ([worker.cpp:341](../backend/inference-worker/worker.cpp#L341)). Without that check a
+position ([worker.cpp:376](../backend/inference-worker/worker.cpp#L376)). Without that check a
 climb would look like a GPU-to-CPU fallback and the worker would exit 70 for no reason.
 
 Recovery walks one rung at a time and stops at the best healthy tier. It never moves down, which

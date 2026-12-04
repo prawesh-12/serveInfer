@@ -140,3 +140,70 @@ EDGE_TEST(a_ladder_naming_no_cpu_still_gets_one,
   CHECK_EQ(order[0], std::string("npu"));
   CHECK_EQ(order[1], std::string("cpu"));
 }
+
+// ---- cancel: the worker stops decoding once the api-server gives up on a request
+
+namespace {
+
+struct SocketPair {
+  int worker = -1;
+  int api = -1;
+  SocketPair() {
+    int fds[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0) {
+      worker = fds[0];
+      api = fds[1];
+    }
+  }
+  ~SocketPair() {
+    if (worker >= 0) close(worker);
+    if (api >= 0) close(api);
+  }
+};
+
+}  // namespace
+
+EDGE_TEST(open_quiet_client_is_not_cancelled,
+          "a client that is still connected and silent has not cancelled") {
+  SocketPair pair;
+  CHECK(pair.worker >= 0);
+  CHECK(!clientCancelled(pair.worker));
+}
+
+EDGE_TEST(cancel_frame_cancels,
+          "a cancel frame from the api-server stops the request") {
+  SocketPair pair;
+  const std::string frame = "{\"type\":\"cancel\",\"requestId\":\"c-1\"}\n";
+  CHECK(write(pair.api, frame.data(), frame.size()) == static_cast<ssize_t>(frame.size()));
+  CHECK(clientCancelled(pair.worker));
+}
+
+EDGE_TEST(closed_client_cancels,
+          "a client that closed its end has cancelled, even without a frame") {
+  SocketPair pair;
+  close(pair.api);
+  pair.api = -1;
+  CHECK(clientCancelled(pair.worker));
+}
+
+EDGE_TEST(half_closed_client_cancels,
+          "a client that half-closed after the infer frame has cancelled") {
+  SocketPair pair;
+  CHECK(shutdown(pair.api, SHUT_WR) == 0);
+  CHECK(clientCancelled(pair.worker));
+}
+
+EDGE_TEST(cancelled_generation_is_not_a_device_fault,
+          "a generation stopped by a cancel returns no text and records no fault") {
+  InferEngine engine(InferConfig{});
+  engine.setCancelCheck([]() { return true; });
+  const std::string text = engine.generate("hello");
+  CHECK(engine.cancelled());
+  CHECK(text.empty());
+  CHECK(engine.lastFault() == DeviceFault::kNone);
+
+  engine.setCancelCheck(nullptr);
+  const std::string next = engine.generate("hello");
+  CHECK(!engine.cancelled());
+  CHECK(!next.empty());
+}

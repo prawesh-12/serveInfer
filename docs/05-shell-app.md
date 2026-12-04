@@ -71,10 +71,10 @@ Failures, each with the status the shell picks in
 | 400 | `prompt_required` | empty or non-string prompt |
 | 408 | `queue_timeout` | waited past `EDGE_QUEUE_TIMEOUT_MS`, body carries `retryable: true` |
 | 429 | `scheduler_overloaded` | the queue was already at `EDGE_MAX_QUEUE` |
-| 499 | `request_cancelled` | cancelled while queued |
+| 499 | `request_cancelled` | cancelled while queued or while running |
 | 503 | `worker_crashed` | the worker died, body carries `retryAfterSeconds` |
 | 504 | `exec_timeout` | ran past `EDGE_EXEC_TIMEOUT_MS`, body carries `ranMs` and `retryable` |
-| 502 | whatever the api-server said, else `infer_failed` | anything else |
+| 502 / 503 | whatever the api-server said, else `infer_failed` | anything else, with `retryAfterSeconds` when the api-server sent one |
 
 ### GET /api/stream
 
@@ -136,13 +136,15 @@ sequenceDiagram
         S-->>B: 200 with state active
         Q-->>A: the shell fetch aborts, the connection is torn down
         A->>A: req close fires, streamHandle.cancel
-        A->>W: destroys the unix socket
-        Note over W: sendAll fails so writeOk goes false<br/>llama still finishes this generation<br/>and the worker returns with no result frame
+        A->>W: cancel frame, then half-closes the unix socket
+        Note over W: the per-token check sees the frame<br/>llama stops within one token<br/>and the worker returns with no result frame
     end
 ```
 
-Nothing cancels llama itself. There is no cancel frame in the worker protocol, so an aborted
-request costs the same compute as one that was read to the end.
+The cancel reaches llama. The worker polls its client socket once per generated token, and a
+`cancel` frame, a closed socket or a hang-up stops the decode loop, so an aborted request stops
+costing compute within one token. The buffered route works the same way: a closed client
+connection aborts the api-server's `runInference`, which sends the same frame.
 
 ### GET /api/queue-status
 
@@ -267,7 +269,7 @@ the browser never sees.
 
 **Changing the shape of a token payload means editing both hops and the client.** The
 api-server writes `{ requestId, token }`
-([routes/infer.js:147](../backend/api-server/routes/infer.js#L147)), the shell's `flushEvent`
+([routes/infer.js:163](../backend/api-server/routes/infer.js#L163)), the shell's `flushEvent`
 hands that object to `onToken` unchanged, `server.js` re-serializes it, and
 `useChatClient` reads `payload.token`
 ([useChatClient.js:78](../clients/shared/src/hooks/useChatClient.js#L78)). Rename that field

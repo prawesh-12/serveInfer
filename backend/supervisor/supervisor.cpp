@@ -649,8 +649,15 @@ void Supervisor::cleanupSocket() {
 
 void Supervisor::recordHeartbeat(int workerId, long long busyMs) {
   WorkerHealth& health = workerHealthById_[workerId];
+  const bool firstSinceSpawn = health.lastHeartbeatMs == 0;
   health.lastHeartbeatMs = nowEpochMs();
   health.busyMs = busyMs;
+  // A worker starts its heartbeat only after its socket is listening, so the first beat means it
+  // can take requests. Without this notice the api-server found out only by probing on a growing
+  // backoff, which took about a minute for a worker respawned while the CPU was busy.
+  if (firstSinceSpawn) {
+    notifyApiServerWorkerReady(workerId);
+  }
 }
 
 // waitpid only reports death. A worker that stops answering, or wedges on one request while its
@@ -813,6 +820,10 @@ bool Supervisor::notifyApiServerWorkerCrash(int workerId) const {
 // Without this the api-server's pool gives up probing and never takes the worker back.
 bool Supervisor::notifyApiServerWorkerRestarted(int workerId) const {
   return notifyApiServer("worker_restarted", workerId);
+}
+
+bool Supervisor::notifyApiServerWorkerReady(int workerId) const {
+  return notifyApiServer("worker_ready", workerId);
 }
 
 std::string Supervisor::pidFileNameFor(const ProcessInfo& info) {

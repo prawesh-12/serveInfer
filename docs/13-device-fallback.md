@@ -26,7 +26,7 @@ The same `.env` works on all three platforms. Valid names are listed in
 `vulkan`, `npu`, `directml`, `gpu`, `ane`, `metal`, `accelerate`, `remote`.
 
 The worker also trims the ladder before building it
-([worker.cpp:77](../backend/inference-worker/worker.cpp#L77)). A worker the supervisor gave no GPU
+([worker.cpp:78](../backend/inference-worker/worker.cpp#L78)). A worker the supervisor gave no GPU
 slot drops `cuda` but keeps `npu` and `ane`, since the supervisor rations only CUDA.
 `EDGE_FORCE_CPU=1` is the stronger statement and drops every local accelerator. Either way `cpu`
 is appended if it is missing, so the floor always exists.
@@ -112,7 +112,7 @@ off `cuda` onto `cpu` is degraded. Reporting it any other way (`activeDevice_ ==
 flag meaningless, because half the fleet would report degraded permanently.
 
 The worker puts this in every result frame
-([worker.cpp:396](../backend/inference-worker/worker.cpp#L396)):
+([worker.cpp:437](../backend/inference-worker/worker.cpp#L437)):
 
 ```json
 {"device":"cpu","degraded":true,"degradedReason":"cuda:runtime_error"}
@@ -236,7 +236,7 @@ not claim to be CPU-only.
 
 Climbing back up is different. A recovery (`remote` to `cpu`, say) also calls the fallback hook,
 so the worker tells the two apart by ladder position
-([worker.cpp:341](../backend/inference-worker/worker.cpp#L341)). Without that check a
+([worker.cpp:376](../backend/inference-worker/worker.cpp#L376)). Without that check a
 `remote` to `cpu` recovery would look like a `cuda` to `cpu` fallback and the worker would exit.
 
 ## Failure cases
@@ -244,7 +244,7 @@ so the worker tells the two apart by ladder position
 | Situation | Result |
 |---|---|
 | No tier in the ladder probes available | `select()` fails, worker logs `no usable device in ladder` and refuses to start |
-| The active tier faults and nothing is below it | the active tier is kept, the fault is returned with any partial text |
+| The active tier faults and nothing is below it | the active tier is kept, and the worker sends an `error` frame, not a result. The client gets 502 `worker_unavailable` with message `device_fault_unrecovered: <detail>`, never the error text as an answer |
 | The next tier's engine will not load | the fallback hook returns false, routing stops, partial text is preserved |
 | A recovered tier will not come up | it is faulted again immediately and the request is still served by the tier below |
 | Every tier has faulted | routing stops after `tierCount() + 1` attempts with `ladder did not settle on a usable tier` |

@@ -88,7 +88,7 @@ React + Tailwind built with pnpm: `pnpm install` once in `clients/`, then `pnpm 
 
 ### Tests, lint, CI
 
-321 tests, no new dependencies: 91 JavaScript and 230 C++. `node:test` for the JavaScript
+335 tests, no new dependencies: 100 JavaScript and 235 C++. `node:test` for the JavaScript
 in `tests/`, a small assert harness for the C++ in `backend/inference-worker/tests/`. Nothing needs the model file, a GPU
 or a running stack.
 
@@ -116,7 +116,7 @@ Browser: `all` `:5000` (every client in one grid, the easiest way to see content
 (multi-line streaming), `chat_3`-`chat_5` `:5003`-`:5005`, status dashboard `:3001`.
 
 The C++ side is five binaries: `edge-device-tests` (28, ladder and vendor error mapping),
-`edge-worker-json-tests` (15, frame parsing), `edge-hardware-tests` (144, capacity
+`edge-worker-json-tests` (20, frame parsing and cancel detection), `edge-hardware-tests` (144, capacity
 planning, backend assignment, the CUDA environment guarantee, the NPU/ANE state machines
 driven through injectable fakes, worker reassignment, fault injection, and the streaming
 contract across a fallback) and `edge-remote-recovery-tests` (32, the remote tier's two
@@ -368,10 +368,12 @@ required-variable list that also needs updating.
 `build-matrix.md` (why one binary cannot hold CUDA, Metal and Hexagon) and `device-fallback.md`
 (the Qualcomm and Apple paths, and the vendor error tables).
 
-`docs/diagrams/` holds the Eraser sources (`.eraser`) and their rendered PNGs: one architecture
-diagram and three sequence diagrams (token stream, worker crash, client disconnect). The `.eraser`
-files are DSL, and the sequence ones only parse in a Sequence diagram, not the architecture canvas.
-`docs/diagrams/previews/` holds dashboard and client screenshots used in the README.
+Every image and video the README uses lives in `assets/`. `assets/diagrams/` holds the rendered
+PNGs, one architecture diagram and three sequence diagrams (token stream, worker crash, client
+disconnect), next to their Eraser sources (`.eraser`, gitignored). The `.eraser` files are DSL, and
+the sequence ones only parse in a Sequence diagram, not the architecture canvas.
+`assets/screenshots/` holds dashboard and client screenshots. `assets/demo/` holds the narrated demo
+video and its poster frame; the README plays it through its raw.githubusercontent.com URL on `main`.
 
 Keeping these current matters: the README links into them, and stale line numbers there are worse
 than none.

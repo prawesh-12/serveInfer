@@ -107,6 +107,7 @@ class Supervisor {
 
   bool notifyApiServerWorkerCrash(int workerId) const;
   bool notifyApiServerWorkerRestarted(int workerId) const;
+  bool notifyApiServerWorkerReady(int workerId) const;
   bool notifyApiServer(const char* type, int workerId) const;
 
   static std::string processTypeToString(ProcessType type);

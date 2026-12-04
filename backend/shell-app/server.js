@@ -135,11 +135,17 @@ app.post('/api/infer', async (req, res) => {
       });
       return;
     }
-    res.status(status).json({
+    const body = {
       error: payload?.error || 'infer_failed',
-      message: err instanceof Error ? err.message : 'unknown_error',
+      // The api-server's message names the cause, e.g. device_fault_unrecovered: <detail>.
+      message: payload?.message || (err instanceof Error ? err.message : 'unknown_error'),
       requestId,
-    });
+    };
+    // no_ready_workers carries a retry hint too. Keep it so the client can back off.
+    if (payload?.retryAfterSeconds) {
+      body.retryAfterSeconds = Number(payload.retryAfterSeconds);
+    }
+    res.status(status).json(body);
   }
 });
 
@@ -221,10 +227,15 @@ app.get('/api/stream', async (req, res) => {
       res.end();
     }
   } catch (err) {
+    if (err?.name === 'SchedulerError' && err.code === 'request_cancelled') {
+      // onStatus already sent the `cancelled` event. Close the stream there.
+      if (!requestClosed) res.end();
+      return;
+    }
     if (!requestClosed) {
       const payload = {
         error: err?.payload?.error || 'stream_failed',
-        message: err instanceof Error ? err.message : 'unknown_error',
+        message: err?.payload?.message || (err instanceof Error ? err.message : 'unknown_error'),
         requestId,
       };
       if (err?.payload?.retryAfterSeconds) {

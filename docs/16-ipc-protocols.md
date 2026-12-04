@@ -143,10 +143,14 @@ sequenceDiagram
 the single request that died rather than making the pool fail every request on that worker, and
 `_markWorkerCrashed` already handles both cases.
 
-A third type, `worker_ready`, is understood by the api-server
-([ipc.js:96](../backend/api-server/ipc.js#L96)) and produced by nothing in this repo. It is the
-only way an entry that burned its recovery-probe budget gets back into the pool, so today such
-an entry stays out until the api-server restarts.
+```json
+{"type":"worker_ready","workerId":2,"requestId":""}
+```
+
+The supervisor sends `worker_ready` on the first heartbeat after it spawns a worker. The worker
+starts its heartbeat only once its socket is listening, so the api-server can put the entry
+straight back to `ready` without waiting for a probe. It is also how an entry that burned its
+recovery-probe budget gets back into the pool.
 
 What the api-server does with each of these is [07-api-server.md](07-api-server.md). What makes
 the supervisor send them is [14-crash-recovery.md](14-crash-recovery.md).
@@ -179,7 +183,7 @@ sequenceDiagram
 ### api-server to worker
 
 Exactly one line, written on `connect`, from
-[ipc.js:179](../backend/api-server/ipc.js#L179):
+[ipc.js:191](../backend/api-server/ipc.js#L191):
 
 ```json
 {"type":"infer","requestId":"smoke-1","prompt":"What is 2+2?","mfeId":"doc-qa","stream":false}
@@ -221,6 +225,20 @@ buffered case.
 
 A token's `token` field can be any string, including one that is only whitespace. The pool
 coerces a missing one to `''`.
+
+### api-server to worker, cancel
+
+At most one more line, only if the request is cancelled while the worker is generating. The
+api-server writes it and half-closes the socket in the same call:
+
+```json
+{"type":"cancel","requestId":"smoke-1"}
+```
+
+The worker checks for it once per token with a non-blocking `poll` and `recv`. The frame, end
+of file or a hang-up all count as cancelled, so a client that only closes the socket stops the
+decode loop too. The worker sends nothing back and closes. If the worker has not closed within
+5 seconds, the api-server destroys the socket.
 
 ### worker to api-server, errors
 
@@ -281,7 +299,7 @@ and the exact name `dashboard`, and each stop script globs its own prefix, so
 `scripts/backend.sh stop` matches `$EDGE_STATE_DIR/backend-*.pid` and touches nothing else.
 
 Shell-started processes register through `register()` in
-[scripts/lib.sh:62](../scripts/lib.sh#L62). The supervisor writes them for its own children
+[scripts/lib.sh:69](../scripts/lib.sh#L69). The supervisor writes them for its own children
 through `Supervisor::writePidFile`, naming them `backend-model-cache`, `backend-api-server` and
 `backend-worker-<id>`. A pidfile whose process is gone is reported as stale rather than
 running, since the dashboard checks with `kill(pid, 0)`.

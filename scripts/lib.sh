@@ -3,7 +3,11 @@
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 load_env() {
-  local file
+  local file caller_env
+  # A variable set on the command line wins over the files, so
+  # `EDGE_WORKER_COUNT=1 make backend` means what it says. Without this the
+  # .env line `EDGE_SIMULATE_DEVICE_FAULT=` silently erased the override.
+  caller_env="$(export -p | grep '^declare -x EDGE_' | sed 's/^declare -x /declare -gx /' || true)"
   for file in "$ROOT/.env.example" "$ROOT/.env"; do
     if [[ -f "$file" ]]; then
       set -a
@@ -12,6 +16,14 @@ load_env() {
       set +a
     fi
   done
+  eval "$caller_env"
+  # Say which ones, so a stale `export EDGE_...` left in a shell cannot override .env unnoticed.
+  # Names only: some of these values are API keys.
+  local overrides
+  overrides="$(printf '%s\n' "$caller_env" | sed -n 's/^declare -gx \(EDGE_[A-Za-z0-9_]*\).*/\1/p' | paste -sd ' ' -)"
+  if [[ -n "$overrides" ]]; then
+    echo "[${TIER:-env}] from your shell, overriding .env: $overrides" >&2
+  fi
 
   # Defaulted rather than required, so an .env written before it existed still boots.
   EDGE_LOG_DIR="${EDGE_LOG_DIR:-$ROOT/logs}"
