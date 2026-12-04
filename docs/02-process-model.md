@@ -54,14 +54,14 @@ one file, `<name>.pid`, containing its pid.
 
 Two things write those files, and neither is the process itself:
 
-- `register()` in [scripts/lib.sh:62](../scripts/lib.sh#L62), called from `spawn()`, for anything
+- `register()` in [scripts/lib.sh:69](../scripts/lib.sh#L69), called from `spawn()`, for anything
   a shell script backgrounds: `backend-supervisor`, `backend-shell-app`, `client-*`, `dashboard`.
 - `Supervisor::writePidFile` ([supervisor.cpp:830](../backend/supervisor/supervisor.cpp#L830)) for
   the supervisor's own children, right after each fork. The name comes from
   `Supervisor::pidFileNameFor`: `backend-model-cache`, `backend-api-server`,
   `backend-worker-<id>`.
 
-Removal is the mirror image. `stop_pidfile()` in [scripts/lib.sh:82](../scripts/lib.sh#L82)
+Removal is the mirror image. `stop_pidfile()` in [scripts/lib.sh:89](../scripts/lib.sh#L89)
 removes the file after it kills the pid, and `Supervisor::removePidFile` runs when a child is
 reaped ([supervisor.cpp:499](../backend/supervisor/supervisor.cpp#L499)) and again during
 shutdown.
@@ -92,7 +92,7 @@ grouped as `other`.
 ## Logs live somewhere else
 
 Logs do not go in `$EDGE_STATE_DIR`. Each spawned process writes `$EDGE_LOG_DIR/<name>.log`,
-opened by `spawn()` in [scripts/lib.sh:70](../scripts/lib.sh#L70). The reasoning is a lifetime
+opened by `spawn()` in [scripts/lib.sh:77](../scripts/lib.sh#L77). The reasoning is a lifetime
 one: pidfiles are runtime state that should die with the machine, logs are worth keeping across a
 reboot.
 
@@ -223,10 +223,10 @@ What you see, and what it means. The fixes are in [troubleshooting](21-troublesh
 
 | Message | Where | Cause |
 |---|---|---|
-| `[backend] missing required environment variable: X` | [lib.sh:33](../scripts/lib.sh#L33) | `backend.sh` keeps its own required-variable list, separate from the Node loader |
+| `[backend] missing required environment variable: X` | [lib.sh:40](../scripts/lib.sh#L40) | `backend.sh` keeps its own required-variable list, separate from the Node loader |
 | `[backend] missing binary: <path>` then `run 'make build' first` | [backend.sh:43](../scripts/backend.sh#L43) | The C++ targets were never compiled |
 | `[backend] missing model file: <path>` | [backend.sh:52](../scripts/backend.sh#L52) | The GGUF was never downloaded. Checked even for a build with the llama backend off |
-| `[backend] api-server port 11434 is already in use.` | [lib.sh:56](../scripts/lib.sh#L56) | An old runtime is still up. Each tier aborts on its own port only |
+| `[backend] api-server port 11434 is already in use.` | [lib.sh:63](../scripts/lib.sh#L63) | An old runtime is still up. Each tier aborts on its own port only |
 | `[supervisor] bind failed for <path>` | [supervisor.cpp:290](../backend/supervisor/supervisor.cpp#L290) | A stale `$EDGE_SUPERVISOR_SOCK` that the stop script did not remove |
 | `[supervisor] model cache ready flag was not observed` | [supervisor.cpp:103](../backend/supervisor/supervisor.cpp#L103) | 30 s passed with no `ready=1` under this run's nonce |
 | `[supervisor] exec failed for <bin>` then exit 127 | [supervisor.cpp:474](../backend/supervisor/supervisor.cpp#L474) | A child binary path is wrong or not executable |

@@ -399,9 +399,10 @@ sequenceDiagram
 
 [![How a token gets back to the client](assets/diagrams/seq-1-token-stream.png)](assets/diagrams/seq-1-token-stream.png)
 
-**Cancelling does not stop llama.** It frees the scheduler slot and tears down the socket at once,
-but the worker protocol has no cancel frame, so the decode loop runs to completion into a socket
-nobody reads. Cancellation is accounting, not preemption.
+**Cancelling stops llama.** It frees the scheduler slot at once, and the api-server sends the
+worker a `cancel` frame and half-closes the socket. The worker checks its socket once per token,
+so the decode loop stops within one token and the worker is ready for the next request. A
+cancelled run is not counted as a device fault.
 
 [![Client disconnects mid-inference](assets/diagrams/seq-3-client-disconnect.png)](assets/diagrams/seq-3-client-disconnect.png)
 
@@ -650,14 +651,14 @@ Full setup and troubleshooting: [docs/19-build-and-run.md](docs/19-build-and-run
 
 ## Testing
 
-`make test` runs both suites in about three seconds. Measured here: **327 tests, 0 failures**, 97
-JavaScript and 230 C++. No test needs the model file, a GPU, a network or a running stack.
+`make test` runs both suites in about three seconds. Measured here: **335 tests, 0 failures**, 100
+JavaScript and 235 C++. No test needs the model file, a GPU, a network or a running stack.
 
 | Suite | Count | Covers |
 |---|---|---|
-| `node --test tests/` | 97 | Scheduler, worker pool, request registry, infer routes, env parser, retry, remote transport |
+| `node --test tests/` | 100 | Scheduler, worker pool, request registry, infer routes, env parser, retry, remote transport |
 | `edge-device-tests` | 28 | Ladder selection and vendor error mapping |
-| `edge-worker-json-tests` | 15 | Frame parsing |
+| `edge-worker-json-tests` | 20 | Frame parsing and cancel detection |
 | `edge-hardware-tests` | 144 | Capacity planning, backend assignment, the NPU and ANE state machines, fault injection |
 | `edge-remote-recovery-tests` | 32 | The remote tier's policy gates and the climb back up |
 | `edge-model-cache-tests` | 11 | The shm ready handshake and header layout |
@@ -675,7 +676,6 @@ fakes**. That proves the policy, not the vendor SDKs. See [docs/20-testing.md](d
   `vulkan` and `directml` are probe entries with no backend in this build.
 - **No performance numbers anywhere.** No benchmark harness exists here. Every ordering claim
   about device speed is an ordering, not a measurement.
-- **Cancel does not stop llama.** The worker has no cancel frame, so it finishes its token loop.
 - **The circuit breaker has no half-open state.** Once open it stays open for the supervisor's
   lifetime, and the crash log it counts from is never rotated.
 - **The scheduler never learns the effective worker count.** The api-server does, the shell does
@@ -686,7 +686,7 @@ fakes**. That proves the policy, not the vendor SDKs. See [docs/20-testing.md](d
 - **`EDGE_CLIENT_RETRY_*` is exported and then ignored**, so the client defaults win.
 
 Possible improvements: feed the effective worker count into the scheduler, close the
-breaker on a timer and rotate its log, add a cancel frame to the worker protocol, push queue
+breaker on a timer and rotate its log, push queue
 position on the open stream, and run the Hexagon and Core ML adapters on the hardware they were
 written for.
 

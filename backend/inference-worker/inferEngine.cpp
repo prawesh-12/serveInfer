@@ -11,6 +11,13 @@
 #include <string>
 #include <vector>
 
+bool InferEngine::shouldStop() {
+  if (!cancelled_ && cancelCheck_ && cancelCheck_()) {
+    cancelled_ = true;
+  }
+  return cancelled_;
+}
+
 void InferEngine::recordFault(DeviceFault fault, const std::string& detail) {
   lastFault_ = fault;
   lastFaultDetail_ = detail;
@@ -217,6 +224,9 @@ void InferEngine::runDecodeLoop(const std::function<void(const std::string&)>& o
   int generated = 0;
   int attempts = 0;
   while (generated < cfg_.maxTokens && attempts < cfg_.maxTokens * 4) {
+    if (shouldStop()) {
+      break;
+    }
     ++attempts;
     llama_token token = llama_sampler_sample(sampler, ctx, -1);
     if (llama_vocab_is_eog(vocab, token)) {
@@ -248,10 +258,14 @@ void InferEngine::runDecodeLoop(const std::function<void(const std::string&)>& o
 
 std::string InferEngine::generate(const std::string& prompt) {
   clearFault();
+  cancelled_ = false;
   const DeviceFault injected = injectedFault();
   if (injected != DeviceFault::kNone) {
     recordFault(injected, "EDGE_SIMULATE_DEVICE_FAULT");
     return "[error: simulated device fault]";
+  }
+  if (shouldStop()) {
+    return std::string();
   }
 #if defined(EDGE_USE_LLAMA)
   llama_context* ctx = static_cast<llama_context*>(ctx_);
@@ -273,7 +287,8 @@ std::string InferEngine::generate(const std::string& prompt) {
   runDecodeLoop([&](const std::string& piece) {
     result += piece;
   });
-  if (result.empty()) {
+  // Nothing generated because the client left is a stop, not a broken device.
+  if (result.empty() && !cancelled_) {
     recordFault(DeviceFault::kRuntimeError, "empty model output");
     return "[error: empty model output]";
   }
@@ -289,9 +304,13 @@ std::string InferEngine::generate(const std::string& prompt) {
 void InferEngine::generateStreaming(const std::string& prompt,
                                     const std::function<void(const std::string&)>& onToken) {
   clearFault();
+  cancelled_ = false;
   const DeviceFault injected = injectedFault();
   if (injected != DeviceFault::kNone) {
     recordFault(injected, "EDGE_SIMULATE_DEVICE_FAULT");
+    return;
+  }
+  if (shouldStop()) {
     return;
   }
 #if defined(EDGE_USE_LLAMA)

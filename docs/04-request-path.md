@@ -122,7 +122,7 @@ sequenceDiagram
 
 The same failure on the buffered path never gets that far into the response, so it arrives as
 a real 503 `no_ready_workers` with `Retry-After: 1`
-([infer.js:73](../backend/api-server/routes/infer.js#L73)). Same cause, two shapes, because
+([infer.js:89](../backend/api-server/routes/infer.js#L89)). Same cause, two shapes, because
 SSE cannot take back a status line it already sent.
 
 ## What crosses each hop

@@ -232,7 +232,7 @@ sequenceDiagram
 ## How a worker attaches
 
 `Worker::attachSharedMemory` at
-[worker.cpp:217](../backend/inference-worker/worker.cpp#L217) is the first thing `Worker::init`
+[worker.cpp:252](../backend/inference-worker/worker.cpp#L252) is the first thing `Worker::init`
 calls, before device selection and before the engine exists.
 
 ```mermaid
@@ -255,12 +255,12 @@ flowchart TD
 The weights mapping stays for the life of the process. The attach line is real evidence of which
 path won: `[worker] attached shared GGUF memory: /edge-model-weights (2393231072 bytes,
 checksum=3322726121541147254, path=/dev/shm/edge-model-weights)`. The header checks are at
-[worker.cpp:232-241](../backend/inference-worker/worker.cpp#L232). The supervisor never passes
+[worker.cpp:267-276](../backend/inference-worker/worker.cpp#L267). The supervisor never passes
 `--model-size-bytes`, so in practice the size always comes from the `fstat`.
 
 ### What "repoint the path" means
 
-The trick is four lines ([worker.cpp:281-284](../backend/inference-worker/worker.cpp#L281)):
+The trick is four lines ([worker.cpp:316-319](../backend/inference-worker/worker.cpp#L316)):
 
 ```cpp
 const std::string sharedModelPath = EdgeIPC::shmFilePath(config_.shmName);

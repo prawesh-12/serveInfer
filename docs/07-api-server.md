@@ -119,7 +119,12 @@ data: {"error":"no_ready_workers","retryAfterSeconds":1,"requestId":"s1"}
 ```
 
 Closing the connection cancels the run. `req.on('close')` calls the handle's `cancel()`, which
-fails the in-flight entry with code `stream_cancelled`.
+sends the worker a `cancel` frame, half-closes the socket, and fails the in-flight entry with
+code `stream_cancelled`. The worker stops decoding within one token.
+
+The buffered route does the same through an `AbortController`: if the response closes before it
+was written, `runInference` gets the abort, sends the `cancel` frame, and the request ends as
+499 `request_cancelled`.
 
 A 409 `request_in_flight` is possible on this route, and only this route. See
 [08-idempotency.md](08-idempotency.md) for why streaming cannot join an open run the way
@@ -146,7 +151,7 @@ What the dashboard ends up rendering. It calls `workerPool.getHealth()` and
 
 `uptime` is seconds. `device` is `null` until that worker has answered at least one request,
 because only a `result` frame carries the tier
-([ipc.js:286](../backend/api-server/ipc.js#L286)). It is the last tier observed, never a live
+([ipc.js:309](../backend/api-server/ipc.js#L309)). It is the last tier observed, never a live
 read of what the worker is on right now.
 
 `getHealth` calls `_refreshWorkerReadiness()` before it builds the list. Without it, a worker

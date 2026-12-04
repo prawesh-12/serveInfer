@@ -85,7 +85,7 @@ was crashing.
 classifies every worker on every poll instead.
 
 Workers send a heartbeat to `$EDGE_SUPERVISOR_SOCK` every 50 ms
-([worker.cpp:546](../backend/inference-worker/worker.cpp#L546)):
+([worker.cpp:602](../backend/inference-worker/worker.cpp#L602)):
 
 ```json
 {"type":"heartbeat","workerId":0,"status":"busy","device":"cuda","busyMs":4120}

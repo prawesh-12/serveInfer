@@ -1,6 +1,6 @@
 # Testing
 
-There are 327 tests in two suites: 97 JavaScript and 230 C++. Neither adds a dependency to the
+There are 335 tests in two suites: 100 JavaScript and 235 C++. Neither adds a dependency to the
 project. The JavaScript side uses `node:test`, and the C++ side uses a small assert harness
 checked in at [backend/inference-worker/tests/testHarness.h](../backend/inference-worker/tests/testHarness.h).
 Nothing needs the model file, a GPU, a network, or a running stack.
@@ -15,9 +15,9 @@ make test-cpp    # configure build/tests, compile five binaries, run them
 
 ```mermaid
 flowchart TD
-    T["make test<br/>327 cases, about 2.5s warm"] --> JS
+    T["make test<br/>335 cases, about 2.5s warm"] --> JS
     T --> CPP
-    JS["make test-js<br/>node --test over tests<br/>97 cases in 9 files"] --> J1[workerPool 22]
+    JS["make test-js<br/>node --test over tests<br/>100 cases in 9 files"] --> J1[workerPool 25]
     JS --> J2[workerCountSource 16]
     JS --> J3[scheduler 14]
     JS --> J4[retry 13]
@@ -26,10 +26,10 @@ flowchart TD
     JS --> J7[buildSource 6]
     JS --> J8[sarvamTransport 6]
     JS --> J9[inferRoutes 2]
-    CPP["make test-cpp<br/>cmake into build/tests<br/>with EDGE_ENABLE_LLAMA=OFF<br/>230 cases in 5 binaries"] --> C1[edge-hardware-tests 144]
+    CPP["make test-cpp<br/>cmake into build/tests<br/>with EDGE_ENABLE_LLAMA=OFF<br/>235 cases in 5 binaries"] --> C1[edge-hardware-tests 144]
     CPP --> C2[edge-remote-recovery-tests 32]
     CPP --> C3[edge-device-tests 28]
-    CPP --> C4[edge-worker-json-tests 15]
+    CPP --> C4[edge-worker-json-tests 20]
     CPP --> C5[edge-model-cache-tests 11]
 ```
 
@@ -47,7 +47,7 @@ provides `deferred()`, `sleep()` and `waitFor()`.
 
 | File | Cases | Covers |
 |---|---|---|
-| [tests/workerPool.test.js](../tests/workerPool.test.js) | 22 | `WorkerPool`: acquire and release, worker states, crash marking from a supervisor notification, recovery probes, the startup grace, frame errors |
+| [tests/workerPool.test.js](../tests/workerPool.test.js) | 25 | `WorkerPool`: acquire and release, worker states, crash marking from a supervisor notification, recovery probes, the startup grace, frame errors, and the `cancel` frame sent on a stream cancel or an aborted buffered request |
 | [tests/workerCountSource.test.js](../tests/workerCountSource.test.js) | 16 | `resolveWorkerCount`: reading the effective count out of the model config, and every reason it falls back to `EDGE_WORKER_COUNT` |
 | [tests/scheduler.test.js](../tests/scheduler.test.js) | 14 | Slots, the per-client cap, priority ordering, aging, the queue cap, cancel, and both timeouts |
 | [tests/retry.test.js](../tests/retry.test.js) | 13 | The browser retry helper in `clients/shared/src/lib/retry.js`: which errors are retryable, backoff, the `retryAfterSeconds` hint |
@@ -72,7 +72,7 @@ the `EDGE_TEST` macro at static-init time and prints `ok - <description>` per ca
 | `edge-hardware-tests` | 144 | `capacityPlanTests`, `hardwareReportTests`, `backendRouterTests`, `resourceLifecycleTests`, `fallbackContractTests`, `capacityInputTests`, `workerReassignmentTests`, `workerLivenessTests`, `hexagonRouteTests`, `cudaInitTests`, `faultInjectionTests` | Capacity planning and worker-to-device assignment, `/proc/meminfo` parsing, the `CUDA_VISIBLE_DEVICES` guarantee, the NPU and ANE state machines through injectable fakes, worker reassignment on exit 70, hang classification, fault injection, and the streaming contract across a fallback |
 | `edge-remote-recovery-tests` | 32 | `remoteFallbackTests` | The remote tier's two consent gates, the climb back up the ladder after a quarantine, and the transport's child-process contract, all through an injected fake transport that opens no socket |
 | `edge-device-tests` | 28 | `deviceLadderTests`, `deviceBackendsTests` | Ladder parsing and selection, quarantine and the health-check gate, `degraded` measured against the startup baseline, and the vendor error mapping for DXGI, Win32, QNN, CoreMedia and Core ML |
-| `edge-worker-json-tests` | 15 | `workerJsonTests` | The worker's `std::regex` field extraction: whole-key matching, escape handling, nested objects, plus how the assigned backend narrows the ladder |
+| `edge-worker-json-tests` | 20 | `workerJsonTests` | The worker's `std::regex` field extraction: whole-key matching, escape handling, nested objects, how the assigned backend narrows the ladder, plus cancel detection over a real socket pair (a `cancel` frame, a closed or half-closed peer, a quiet peer that is not cancelled) and that a cancelled generation records no device fault |
 | `edge-model-cache-tests` | 11 | `modelCacheHandshakeTests` | The shared-memory ready handshake: a stale flag, a foreign nonce, a malformed or truncated header, and the header's byte layout |
 
 Two build details are load-bearing:

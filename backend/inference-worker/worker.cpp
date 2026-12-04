@@ -5,6 +5,7 @@
 #include "../model-cache/model_cache.h"
 
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -91,6 +92,40 @@ std::vector<std::string> ladderFrom(const std::vector<std::string>& configured, 
     kept.push_back("cpu");
   }
   return kept;
+}
+
+// True once the api-server has given up on the request in flight on fd: it sent a cancel frame,
+// or it closed its end. The infer frame was already read, so anything else arriving is a cancel.
+// Never blocks, because the decode loop calls it once per token.
+bool clientCancelled(int fd) {
+  pollfd p{};
+  p.fd = fd;
+  p.events = POLLIN;
+#ifdef POLLRDHUP
+  p.events |= POLLRDHUP;
+#endif
+  if (poll(&p, 1, 0) <= 0) {
+    return false;
+  }
+  if (p.revents & (POLLHUP | POLLERR | POLLNVAL)) {
+    return true;
+  }
+  char buf[512];
+  const ssize_t n = recv(fd, buf, sizeof(buf), MSG_DONTWAIT);
+  if (n == 0) {
+    return true;
+  }
+  if (n < 0) {
+    return errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;
+  }
+#ifdef POLLRDHUP
+  if (p.revents & POLLRDHUP) {
+    return true;
+  }
+#endif
+  std::string type;
+  const std::string chunk(buf, static_cast<std::size_t>(n));
+  return extractString(chunk, "type", type) && type == "cancel";
 }
 
 bool extractBool(const std::string& json, const std::string& key, bool defaultValue) {
@@ -371,18 +406,24 @@ bool Worker::onTierChanged(const std::string& previous, const std::string& next)
   return true;
 }
 
-RouteResult Worker::generateWithFallback(const std::string& prompt) {
+RouteResult Worker::generateWithFallback(const std::string& prompt,
+                                         const std::function<bool()>& cancelCheck) {
   std::lock_guard<std::mutex> guard(engineMutex_);
+  engine_->setCancelCheck(cancelCheck);
   RouteResult routed = router_->route(prompt, nullptr);
+  engine_->setCancelCheck(nullptr);
   activeDevice_ = router_->active();
   cudaAvailable_.store(activeDevice_ == "cuda");
   return routed;
 }
 
 RouteResult Worker::streamWithFallback(const std::string& prompt,
-                                       const std::function<void(const std::string&)>& onToken) {
+                                       const std::function<void(const std::string&)>& onToken,
+                                       const std::function<bool()>& cancelCheck) {
   std::lock_guard<std::mutex> guard(engineMutex_);
+  engine_->setCancelCheck(cancelCheck);
   RouteResult routed = router_->route(prompt, onToken);
+  engine_->setCancelCheck(nullptr);
   activeDevice_ = router_->active();
   cudaAvailable_.store(activeDevice_ == "cuda");
   return routed;
@@ -506,8 +547,19 @@ void Worker::handleClient(int clientFd) {
     return;
   }
 
+  // Without this the decode loop ran to max tokens for a client that had already gone.
+  const auto cancelCheck = [clientFd]() { return clientCancelled(clientFd); };
+  const auto logCancel = [&](std::size_t chars) {
+    std::cerr << "[worker] request " << job.requestId
+              << " cancelled by the api-server, decoding stopped after " << chars << " chars\n";
+  };
+
   if (!job.stream) {
-    const RouteResult routed = generateWithFallback(job.prompt);
+    const RouteResult routed = generateWithFallback(job.prompt, cancelCheck);
+    if (engine_->cancelled()) {
+      logCancel(routed.text.size());
+      return;
+    }
     if (!routed.ok()) {
       sendAll(clientFd, faultFrame(job.requestId, routed));
       return;
@@ -528,7 +580,11 @@ void Worker::handleClient(int clientFd) {
         "{\"type\":\"token\",\"requestId\":\"" + jsonEscape(job.requestId) + "\",\"token\":\"" +
         jsonEscape(token) + "\"}\n";
     writeOk = sendAll(clientFd, tokenJson);
-  });
+  }, cancelCheck);
+  if (engine_->cancelled()) {
+    logCancel(routed.text.size());
+    return;
+  }
   if (!writeOk) {
     return;
   }

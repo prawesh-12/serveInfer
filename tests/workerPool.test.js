@@ -320,3 +320,73 @@ test('a pool cannot be built with a startup grace that never expires', () => {
     /positive startupGraceMs/
   );
 });
+
+// A fake worker that records every frame it is sent and holds the request open, the way a real
+// worker does while it decodes.
+async function holdingWorker(socketPath) {
+  const frames = [];
+  let ended = false;
+  const server = await listenOn(socketPath);
+  server.on('connection', (socket) => {
+    let buffer = '';
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        frames.push(JSON.parse(buffer.slice(0, index)));
+        buffer = buffer.slice(index + 1);
+        if (frames.length === 1 && frames[0].stream) {
+          socket.write(`${JSON.stringify({ type: 'token', requestId: frames[0].requestId, token: 'Hi' })}\n`);
+        }
+      }
+    });
+    socket.on('end', () => {
+      ended = true;
+      socket.end();
+    });
+  });
+  return { frames, isEnded: () => ended };
+}
+
+test('cancelling a stream sends the worker a cancel frame so it stops decoding', async () => {
+  const pool = makePool();
+  const fake = await holdingWorker(pool.workers.get(0).socketPath);
+  const tokens = [];
+  const handle = pool.runStreamingInference({
+    prompt: 'p', requestId: 'c-1', mfeId: 'chat_1', onToken: (t) => tokens.push(t),
+  });
+  await waitFor(() => tokens.length === 1);
+
+  handle.cancel();
+  await assert.rejects(handle.promise, { code: 'stream_cancelled' });
+  await waitFor(() => fake.frames.length === 2 && fake.isEnded());
+  assert.deepEqual(fake.frames[1], { type: 'cancel', requestId: 'c-1' });
+  assert.equal(pool.workers.get(0).status, 'ready');
+});
+
+test('aborting a buffered request sends the worker a cancel frame and fails with 499', async () => {
+  const pool = makePool();
+  const fake = await holdingWorker(pool.workers.get(0).socketPath);
+  const controller = new AbortController();
+  const pending = pool.runInference({ prompt: 'p', requestId: 'c-2', mfeId: 'chat_1', signal: controller.signal });
+  await waitFor(() => fake.frames.length === 1);
+
+  controller.abort();
+  await assert.rejects(pending, { code: 'request_cancelled', statusCode: 499 });
+  await waitFor(() => fake.frames.length === 2 && fake.isEnded());
+  assert.deepEqual(fake.frames[1], { type: 'cancel', requestId: 'c-2' });
+});
+
+test('a buffered request aborted before it starts never reaches the worker', async () => {
+  const pool = makePool();
+  const fake = await holdingWorker(pool.workers.get(0).socketPath);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    pool.runInference({ prompt: 'p', requestId: 'c-3', mfeId: 'chat_1', signal: controller.signal }),
+    { code: 'request_cancelled' }
+  );
+  await sleep(50);
+  assert.equal(fake.frames.length, 0);
+  assert.equal(pool.workers.get(0).status, 'ready');
+});

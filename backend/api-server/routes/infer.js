@@ -34,11 +34,21 @@ function registerInferRoutes(app, workerPool) {
       return;
     }
 
+    // The shell aborts this request when its client cancels or the job times out. Passing that on
+    // stops the worker's decode loop instead of letting it finish an answer nobody will read.
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    res.on('close', onClose);
+
     const attempt = registry.run({
       requestId,
       mfeId,
       stream: false,
-      execute: () => workerPool.runInference({ prompt, requestId, mfeId }),
+      execute: () => workerPool.runInference({ prompt, requestId, mfeId, signal: abortController.signal }),
     });
 
     try {
@@ -59,6 +69,12 @@ function registerInferRoutes(app, workerPool) {
         replay: attempt.replay,
       });
     } catch (err) {
+      if (err instanceof WorkerPoolError && err.code === 'request_cancelled') {
+        if (!res.headersSent && !res.destroyed) {
+          res.status(499).json({ error: 'request_cancelled', requestId });
+        }
+        return;
+      }
       if (err instanceof WorkerPoolError && err.code === 'worker_crashed') {
         const retryAfterSeconds = Number(err.details?.retryAfterSeconds ?? 2);
         res.setHeader('Retry-After', String(retryAfterSeconds));

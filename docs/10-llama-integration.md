@@ -108,7 +108,7 @@ cannot sweep it in. Its value as evidence rests on being identical to upstream.
 
 `forceCpu` is not only the env var. `Worker::init` sets it to `config_.forceCpu || !tierOffloads`,
 and `tierOffloads` is true only for `cuda`, or for `npu` when the Hexagon backend is actually
-compiled in ([worker.cpp:146-151](../backend/inference-worker/worker.cpp#L146)). A worker the
+compiled in ([worker.cpp:181-186](../backend/inference-worker/worker.cpp#L181)). A worker the
 supervisor assigned to the CPU loads with `n_gpu_layers = 0` whatever `EDGE_GPU_LAYERS` says, and
 the real guarantee behind it is `CUDA_VISIBLE_DEVICES=-1` in the child, described in
 [hardware and capacity](12-hardware-capacity.md).
@@ -122,11 +122,11 @@ by the engine, is not in `.env.example` on purpose, and is covered
 
 ## Startup: from worker start to ready to answer
 
-`Worker::init` ([worker.cpp:132-182](../backend/inference-worker/worker.cpp#L132)) attaches shared
+`Worker::init` ([worker.cpp:167-217](../backend/inference-worker/worker.cpp#L167)) attaches shared
 memory, selects a device, then builds the engine. `InferEngine::init`
-([inferEngine.cpp:121](../backend/inference-worker/inferEngine.cpp#L121)) calls
+([inferEngine.cpp:128](../backend/inference-worker/inferEngine.cpp#L128)) calls
 `llama_backend_init()`, which builds ggml's backend registry, then `loadModel()`
-([inferEngine.cpp:135](../backend/inference-worker/inferEngine.cpp#L135)). On a CUDA build that
+([inferEngine.cpp:142](../backend/inference-worker/inferEngine.cpp#L142)). On a CUDA build that
 first call is where CUDA is initialized, and it is the reason the supervisor never links llama: a
 process that has touched CUDA cannot give the primary context back.
 
@@ -180,12 +180,12 @@ copying it, which is exactly the behaviour the model cache is built around. Noth
 ever set the old booleans, so the API change cost us nothing. The upgrade record in
 [build-matrix.md](build-matrix.md) has the full delta.
 
-The CPU retry is at [inferEngine.cpp:149-154](../backend/inference-worker/inferEngine.cpp#L149) and
-the `kUnavailable` report at [worker.cpp:160-162](../backend/inference-worker/worker.cpp#L160). If
+The CPU retry is at [inferEngine.cpp:156-161](../backend/inference-worker/inferEngine.cpp#L156) and
+the `kUnavailable` report at [worker.cpp:195-197](../backend/inference-worker/worker.cpp#L195). If
 the context fails to build instead, the model is freed before returning false.
 
 `deviceInitialized_` is set before the load rather than after
-([inferEngine.cpp:143-146](../backend/inference-worker/inferEngine.cpp#L143)). That flag answers
+([inferEngine.cpp:150-153](../backend/inference-worker/inferEngine.cpp#L150)). That flag answers
 "have I pinned a CUDA primary context", and once you have started the honest answer is yes.
 
 ### What it costs
@@ -232,12 +232,12 @@ flowchart TD
 
 `parse_special = true` is what makes those markers become their own tokens rather than literal text.
 A non-zero return from that one decode is the closest thing llama gives us to a device-fault signal
-([inferEngine.cpp:265-270](../backend/inference-worker/inferEngine.cpp#L265)), and the router turns
+([inferEngine.cpp:279-284](../backend/inference-worker/inferEngine.cpp#L279)), and the router turns
 it into a fallback down the ladder.
 
 ### The instruct template
 
-`applyPromptTemplate` at [inferEngine.cpp:37](../backend/inference-worker/inferEngine.cpp#L37) wraps
+`applyPromptTemplate` at [inferEngine.cpp:44](../backend/inference-worker/inferEngine.cpp#L44) wraps
 the prompt in the model's chat form. The default is the Phi-3 instruct template:
 
 ```
@@ -262,7 +262,7 @@ branch only, so the remote tier and the stub engine never see it.
 
 ### Tokenizing
 
-`tokenize` at [inferEngine.cpp:182](../backend/inference-worker/inferEngine.cpp#L182) is the
+`tokenize` at [inferEngine.cpp:189](../backend/inference-worker/inferEngine.cpp#L189) is the
 standard two-pass form of `llama_tokenize`
 ([llama.h:1163](../backend/inference-worker/llama-src/include/llama.h#L1163)), with the vocab handle
 from `llama_model_get_vocab(model)`. The tokenize failure surfaces as
@@ -270,7 +270,7 @@ from `llama_model_get_vocab(model)`. The tokenize failure surfaces as
 
 ## Generation
 
-`runDecodeLoop` at [inferEngine.cpp:204](../backend/inference-worker/inferEngine.cpp#L204) builds a
+`runDecodeLoop` at [inferEngine.cpp:211](../backend/inference-worker/inferEngine.cpp#L211) builds a
 fresh sampler chain per call:
 
 ```cpp
@@ -318,7 +318,7 @@ Details that are easy to misread from the code:
 - `generated` only advances on a successful decode, so exit 4 ends the run without counting, and
   leaves whatever was already produced.
 - An end-of-generation token drawn before anything was produced is skipped rather than accepted
-  ([inferEngine.cpp:222-227](../backend/inference-worker/inferEngine.cpp#L222)). The loop re-samples
+  ([inferEngine.cpp:232-237](../backend/inference-worker/inferEngine.cpp#L232)). The loop re-samples
   from the same logits, and the `dist` sampler's RNG has advanced, so it is a different draw. The
   `attempts` budget is what stops that spinning forever.
 - The KV wipe is `llama_memory_clear(llama_get_memory(ctx), false)`. **There is no conversation
@@ -328,12 +328,12 @@ Details that are easy to misread from the code:
 
 ## Output and streaming
 
-`generate()` ([inferEngine.cpp:249](../backend/inference-worker/inferEngine.cpp#L249)) passes the
+`generate()` ([inferEngine.cpp:259](../backend/inference-worker/inferEngine.cpp#L259)) passes the
 decode loop a lambda that appends into a local string, and returns the whole answer. An empty answer
 is recorded as a `kRuntimeError` fault with detail `empty model output` and returned as
 `[error: empty model output]`.
 
-`generateStreaming()` ([inferEngine.cpp:289](../backend/inference-worker/inferEngine.cpp#L289))
+`generateStreaming()` ([inferEngine.cpp:304](../backend/inference-worker/inferEngine.cpp#L304))
 passes the caller's `onToken` straight through. That callback is `TokenSink`
 ([inferenceBackend.h:10](../backend/inference-worker/inferenceBackend.h#L10)), called synchronously
 on the decode thread, once per piece, with no queue between the decode loop and the socket write.
@@ -377,20 +377,20 @@ sequenceDiagram
 The actual frames on the first two hops.
 
 **Worker to api-server**, one line of JSON on the AF_UNIX socket
-([worker.cpp:521-524](../backend/inference-worker/worker.cpp#L521)):
+([worker.cpp:579-581](../backend/inference-worker/worker.cpp#L579)):
 
 ```json
 {"type":"token","requestId":"s1","token":"Hello"}
 ```
 
 and at the end, one result frame with the merged text and the device fields
-([worker.cpp:530-533](../backend/inference-worker/worker.cpp#L530)):
+([worker.cpp:596-599](../backend/inference-worker/worker.cpp#L596)):
 
 ```json
 {"type":"result","requestId":"s1","text":"Hello there","device":"cuda","degraded":false}
 ```
 
-**api-server to shell**, SSE ([routes/infer.js:147](../backend/api-server/routes/infer.js#L147)):
+**api-server to shell**, SSE ([routes/infer.js:163](../backend/api-server/routes/infer.js#L163)):
 
 ```
 event: token
@@ -421,12 +421,12 @@ Every llama call in this file is inside `#if defined(EDGE_USE_LLAMA)`. When the 
 defines it, the `#else` branches take over:
 
 - `init()` returns true without loading anything
-  ([inferEngine.cpp:130-132](../backend/inference-worker/inferEngine.cpp#L130)).
+  ([inferEngine.cpp:137-139](../backend/inference-worker/inferEngine.cpp#L137)).
 - `generate()` returns `"Empty prompt received."` for an empty prompt, otherwise the literal
   `"Inference response: " + prompt`
-  ([inferEngine.cpp:281-286](../backend/inference-worker/inferEngine.cpp#L281)).
+  ([inferEngine.cpp:296-301](../backend/inference-worker/inferEngine.cpp#L296)).
 - `generateStreaming()` calls `onToken` once with that whole string
-  ([inferEngine.cpp:314](../backend/inference-worker/inferEngine.cpp#L314)), so a stream arrives as
+  ([inferEngine.cpp:333](../backend/inference-worker/inferEngine.cpp#L333)), so a stream arrives as
   a single token.
 - `tokenize()` returns an empty vector and `runDecodeLoop` does nothing.
 
@@ -472,7 +472,7 @@ same code rather than a separate mock class. The cost is two `static_cast`s per 
 request per worker at a time is the whole concurrency model. Parallelism comes from four workers.
 Teardown frees the context before the model, because the context holds the `ggml_backend` instances
 whose destruction frees the CUDA pool
-([inferEngine.cpp:76-88](../backend/inference-worker/inferEngine.cpp#L76)).
+([inferEngine.cpp:83-95](../backend/inference-worker/inferEngine.cpp#L83)).
 
 **Releasing is not the same as giving the device back.** `releaseDeviceResources()` frees model and
 context, but `deviceResourcesResident()` keeps reporting that the CUDA primary context is still
@@ -482,11 +482,6 @@ falling from cuda to cpu exits with code 70 and is respawned. See
 
 ## Limitations
 
-- **No cancellation reaches the decode loop.** When a client disconnects, the api-server destroys
-  the worker socket, the worker's `sendAll` fails, and the token callback starts returning early
-  ([worker.cpp:517-520](../backend/inference-worker/worker.cpp#L517)). Generation itself continues
-  to `maxTokens` or end-of-generation, and the worker stays busy for that whole time. `llama.h` has
-  an abort callback on the context params that would fix this, and nothing sets it.
 - **`n_ctx` is hard-coded at 2048** against a model trained at 4096, changeable only by editing
   `inferEngine.h`. A long transcript silently gets a truncated answer. The seed, top-k and top-p are
   fixed the same way, so identical prompts give identical answers.

@@ -136,7 +136,7 @@ A cached result is one finished string, and a live stream is a sequence of `toke
 cannot replay the first as the second, because only the merged text was ever stored.
 
 The stream route decides before it writes any SSE headers, in
-[routes/infer.js:124](../backend/api-server/routes/infer.js#L124):
+[routes/infer.js:140](../backend/api-server/routes/infer.js#L140):
 
 ```mermaid
 flowchart TD

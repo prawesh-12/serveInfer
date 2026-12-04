@@ -46,6 +46,14 @@ files as shell scripts, it does strip a trailing `# comment` where the Node pars
 `$ROOT/logs`, and both it and `EDGE_CRASH_LOG` are resolved to absolute paths against the repo
 root.
 
+A variable exported in your shell beats both files here too, so `EDGE_WORKER_COUNT=1 make backend`
+does what it says. Because a stale `export EDGE_...` would do the same silently, `load_env`
+prints the names it kept from the shell, never the values:
+
+```
+[backend] from your shell, overriding .env: EDGE_WORKER_COUNT
+```
+
 ## Adding a new variable
 
 There is more than one place to touch, and each one you skip fails in a different way.

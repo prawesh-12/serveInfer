@@ -92,7 +92,7 @@ cmake -S backend -B build -DEDGE_ENABLE_LLAMA=OFF && cmake --build build -j"$(np
 This works because every llama include is guarded. Without the `EDGE_USE_LLAMA` compile
 definition, `InferEngine::generate()` returns the literal string
 `"Inference response: " + prompt`, or `"Empty prompt received."` for an empty one
-([inferEngine.cpp:285](../backend/inference-worker/inferEngine.cpp#L285)). The streaming path is
+([inferEngine.cpp:300](../backend/inference-worker/inferEngine.cpp#L300)). The streaming path is
 mocked the same way.
 
 No model file is needed for the C++ build itself. `scripts/backend.sh` still checks one exists

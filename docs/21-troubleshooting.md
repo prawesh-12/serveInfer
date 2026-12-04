@@ -85,7 +85,7 @@ Each leaf has an entry below:
 [backend] run 'make backend-stop' first, or change it in .env.
 ```
 
-`require_free_port` in [scripts/lib.sh:53](../scripts/lib.sh#L53) aborts before anything is
+`require_free_port` in [scripts/lib.sh:60](../scripts/lib.sh#L60) aborts before anything is
 spawned. Run that tier's stop target: `make backend-stop`, `make clients-stop`,
 `make dashboard-stop`, or `make stop` for all three. Do not just `kill` the process, because the
 stop target also removes the sockets and `/dev/shm` objects and those break the next boot on
@@ -131,7 +131,7 @@ The nonce handshake is [the model cache](11-model-cache.md).
 
 ## `[worker] shared memory size mismatch: mapped=X metadata=Y`
 
-[worker.cpp:267](../backend/inference-worker/worker.cpp#L267). The worker mapped a segment whose
+[worker.cpp:302](../backend/inference-worker/worker.cpp#L302). The worker mapped a segment whose
 size does not match the size in the header. That is a shm object left behind by a previous run
 with a different model.
 
@@ -142,7 +142,7 @@ rm -f /dev/shm/edge-model-weights /dev/shm/edge-model-weights.meta
 ```
 
 Its sibling, `[worker] shared model metadata is not ready`
-([worker.cpp:239](../backend/inference-worker/worker.cpp#L239)), means the header failed the
+([worker.cpp:274](../backend/inference-worker/worker.cpp#L274)), means the header failed the
 magic, ready or size check. Same fix.
 
 ---
@@ -154,7 +154,7 @@ magic, ready or size check. Same fix.
 ```
 
 Thrown by `WorkerPool._acquireWorker`
-([ipc.js:274](../backend/api-server/ipc.js#L274)) when no pool entry is in the `ready` state. The
+([ipc.js:297](../backend/api-server/ipc.js#L297)) when no pool entry is in the `ready` state. The
 response also carries `Retry-After: 1` and `X-Edge-Error: no_ready_workers`.
 
 Look at what state the workers are actually in:
@@ -167,7 +167,7 @@ curl -s http://127.0.0.1:11434/health | python3 -m json.tool
   flat 2 seconds before bringing up the shell and does not wait for a worker.
 - **Still `starting` after `EDGE_WORKER_STARTUP_GRACE_MS`.** They cannot be, by construction:
   past the grace `_refreshWorkerReadiness` flips them to `crashed`
-  ([ipc.js:307](../backend/api-server/ipc.js#L307)). If they are still `starting`, `getHealth` is
+  ([ipc.js:330](../backend/api-server/ipc.js#L330)). If they are still `starting`, `getHealth` is
   not being called, which it is on every `/health`.
 - **All `busy`.** You are at capacity. This is the correct answer, and the client should retry.
 - **All `crashed`.** See the next entry.
@@ -185,7 +185,7 @@ can hold and this 503 is the expected outcome rather than a queue wait. See
 ```
 
 Sent when a worker died with a request in flight
-([ipc.js:337](../backend/api-server/ipc.js#L337)). A single one of these is normal and the client
+([ipc.js:360](../backend/api-server/ipc.js#L360)). A single one of these is normal and the client
 retry policy handles it. If it never stops, one of two gates is holding.
 
 **The supervisor's circuit breaker is open.** Look for it in the supervisor log:
@@ -207,9 +207,9 @@ The same message exists for `model-cache` and `api-server` with those names inst
 id.
 
 **The pool exhausted its recovery probes.** After `EDGE_WORKER_RECOVERY_ATTEMPTS` failed probes,
-`_scheduleRecoveryProbe` stops rescheduling ([ipc.js:378](../backend/api-server/ipc.js#L378)). It
+`_scheduleRecoveryProbe` stops rescheduling ([ipc.js:401](../backend/api-server/ipc.js#L401)). It
 comes back on its own only when the supervisor sends a `worker_restarted` notification, which
-resets the attempt counter ([ipc.js:89](../backend/api-server/ipc.js#L89)). So if the supervisor
+resets the attempt counter ([ipc.js:100](../backend/api-server/ipc.js#L100)). So if the supervisor
 did restart the worker you should recover, and if the breaker is open it never will.
 
 Read the crash log for the reason:
@@ -230,7 +230,7 @@ Each line is `{"ts":...,"pid":...,"type":"worker","workerId":2,"status":...,"rea
 { "error": "request_in_flight", "requestId": "..." }
 ```
 
-From the streaming route at [routes/infer.js:104](../backend/api-server/routes/infer.js#L104).
+From the streaming route at [routes/infer.js:120](../backend/api-server/routes/infer.js#L120).
 You reused a `requestId` that is still running. The streaming route refuses rather than charging
 two workers for one id, because tokens cannot be replayed into a second stream.
 
@@ -323,7 +323,7 @@ before the scheduler gets to time the request out. See [device fallback](13-devi
 ## Empty or weak output
 
 The engine records a `kRuntimeError` fault with detail `empty model output`
-([inferEngine.cpp:278](../backend/inference-worker/inferEngine.cpp#L278)). The ladder falls to the
+([inferEngine.cpp:293](../backend/inference-worker/inferEngine.cpp#L293)). The ladder falls to the
 next tier. If none is left, the client gets a 502 whose message is
 `device_fault_unrecovered: empty model output`.
 The same happens for `prompt eval failed`. A failed tokenize raises no fault, so its text,
@@ -346,8 +346,8 @@ Things to check:
 { "error": "worker_unavailable", "message": "invalid worker JSON frame", "requestId": "..." }
 ```
 
-The underlying code is `worker_bad_json` ([ipc.js:206](../backend/api-server/ipc.js#L206) and
-[ipc.js:502](../backend/api-server/ipc.js#L502)). The worker wrote a line `JSON.parse` rejected.
+The underlying code is `worker_bad_json` ([ipc.js:221](../backend/api-server/ipc.js#L221) and
+[ipc.js:546](../backend/api-server/ipc.js#L546)). The worker wrote a line `JSON.parse` rejected.
 
 The worker builds its replies by string concatenation with a hand-rolled `jsonEscape`, so the
 usual cause is a control character in the model output that the escaper does not cover. That
@@ -356,7 +356,7 @@ function is one of the two things the test suites deliberately do not reach. See
 
 `502 worker_unavailable` is also the catch-all for `worker_connect_timeout`,
 `worker_socket_error` and `worker_closed`. Those three are transport failures and they quarantine
-the worker for a recovery probe ([ipc.js:362](../backend/api-server/ipc.js#L362)), because a dead
+the worker for a recovery probe ([ipc.js:385](../backend/api-server/ipc.js#L385)), because a dead
 process leaves its socket file behind and `fs.existsSync` cannot tell the difference.
 
 ---

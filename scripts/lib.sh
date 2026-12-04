@@ -17,6 +17,13 @@ load_env() {
     fi
   done
   eval "$caller_env"
+  # Say which ones, so a stale `export EDGE_...` left in a shell cannot override .env unnoticed.
+  # Names only: some of these values are API keys.
+  local overrides
+  overrides="$(printf '%s\n' "$caller_env" | sed -n 's/^declare -gx \(EDGE_[A-Za-z0-9_]*\).*/\1/p' | paste -sd ' ' -)"
+  if [[ -n "$overrides" ]]; then
+    echo "[${TIER:-env}] from your shell, overriding .env: $overrides" >&2
+  fi
 
   # Defaulted rather than required, so an .env written before it existed still boots.
   EDGE_LOG_DIR="${EDGE_LOG_DIR:-$ROOT/logs}"
