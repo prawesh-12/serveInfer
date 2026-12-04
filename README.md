@@ -1,8 +1,8 @@
 # ServeInfer
 
-[![Watch the ServeInfer demo video (7:58)](assets/demo/serveinfer-demo-play.jpg)](assets/demo/serveinfer-demo.mp4)
+[![Watch the ServeInfer demo video (7:58)](assets/demo/serveinfer-demo-play.jpg)](https://prawesh-12.github.io/serveInfer/assets/demo/serveinfer-demo.mp4)
 
-<p align="center"><b><a href="assets/demo/serveinfer-demo.mp4">▶ Watch the demo (7:58)</a></b>: the architecture, one request streaming end to end, scheduling, a worker killed mid-answer, GPU to CPU fallback, and the cloud tier switched off and on, all on one test machine.</p>
+<p align="center"><b><a href="https://prawesh-12.github.io/serveInfer/assets/demo/serveinfer-demo.mp4">▶ Watch the demo (7:58)</a></b>: the architecture, one request streaming end to end, scheduling, a worker killed mid-answer, GPU to CPU fallback, and the cloud tier switched off and on, all on one test machine.</p>
 
 **ServeInfer runs on-device AI efficiently on one machine with limited CPU, RAM, VRAM and
 accelerator capacity.**
