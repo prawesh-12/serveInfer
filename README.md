@@ -1,5 +1,9 @@
 # ServeInfer
 
+[![Watch the ServeInfer demo video (7:58)](assets/demo/serveinfer-demo-play.jpg)](assets/demo/serveinfer-demo.mp4)
+
+<p align="center"><b><a href="assets/demo/serveinfer-demo.mp4">▶ Watch the demo (7:58)</a></b>: the architecture, one request streaming end to end, scheduling, a worker killed mid-answer, GPU to CPU fallback, and the cloud tier switched off and on, all on one test machine.</p>
+
 **ServeInfer runs on-device AI efficiently on one machine with limited CPU, RAM, VRAM and
 accelerator capacity.**
 
@@ -27,21 +31,10 @@ paths and environment variables all use `edge` instead: `edge-supervisor`,
 `edge-inference-worker`, `EDGE_MAX_SLOTS`, `$EDGE_STATE_DIR`. It is one system under two names,
 and nothing is being renamed, so read `edge` as ServeInfer everywhere below.
 
-## Demo
-
-A narrated walkthrough (7:58) of the running stack on one test machine: the architecture, one
-request streaming end to end, scheduling, a worker killed mid-answer, GPU to CPU fallback, and the
-cloud tier switched off and on.
-
-<video src="https://raw.githubusercontent.com/prawesh-12/serveInfer/main/assets/demo/serveinfer-demo.mp4" poster="https://raw.githubusercontent.com/prawesh-12/serveInfer/main/assets/demo/serveinfer-demo-poster.jpg" controls preload="metadata" width="100%"></video>
-
-If the player does not load, [open the video file](assets/demo/serveinfer-demo.mp4) (MP4, 21 MB).
-
 ## Table of Contents
 
 <small>
 
-- [Demo](#demo)
 - [What actually works today](#what-actually-works-today)
 - [Previews](#previews)
 - [Architecture](#architecture)

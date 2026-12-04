@@ -373,7 +373,8 @@ PNGs, one architecture diagram and three sequence diagrams (token stream, worker
 disconnect), next to their Eraser sources (`.eraser`, gitignored). The `.eraser` files are DSL, and
 the sequence ones only parse in a Sequence diagram, not the architecture canvas.
 `assets/screenshots/` holds dashboard and client screenshots. `assets/demo/` holds the narrated demo
-video and its poster frame; the README plays it through its raw.githubusercontent.com URL on `main`.
+video and its play-button thumbnail. The README opens with that thumbnail, linked to the video file;
+GitHub strips `<video>` tags that point at repo files, so an inline player is not used.
 
 Keeping these current matters: the README links into them, and stale line numbers there are worse
 than none.
